@@ -335,7 +335,8 @@
 
 .destination {
 	display: flex;
-	flex: 1 1 14rem;
+	/* As wide as its text, so the close link's question moves to a line of its own rather than over it. */
+	flex: 1 1 auto;
 	align-items: center;
 	gap: 0.5rem;
 	min-inline-size: 0;
