@@ -1,0 +1,3 @@
+# Architecture
+
+_Unfinished._ JustSend is a static site with a small Worker beside it. The pages in `src/` (plain TypeScript and CSS, built by Vite) do all the real work in the browser: `src/core/` holds the protocol and encryption ([protocol.md](protocol.md)), `src/net/` the signaling socket and the WebRTC connection, `src/files/` reading and writing files, `src/workers/` the module Web Workers, and `src/ui/` with `src/styles/` the interface. The Worker in `worker/` answers only `/api/*`: a Durable Object Room for each link passes the two browsers' signaling messages ([signaling.md](signaling.md)), and a singleton Stats object keeps anonymous daily counters. The files themselves go from browser to browser and never reach the Worker.
