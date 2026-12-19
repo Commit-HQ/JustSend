@@ -249,7 +249,9 @@ describe('flow control', () => {
 		const fromHost: string[] = [];
 		a.listen({
 			message: (frame) =>
-				void opener.open(frame).then((plaintext) => fromHost.push(decodeControl(plaintext).type)),
+				void opener
+					.open(new Uint8Array(frame))
+					.then((plaintext) => fromHost.push(decodeControl(plaintext).type)),
 			drain: () => undefined,
 			close: () => undefined
 		});
