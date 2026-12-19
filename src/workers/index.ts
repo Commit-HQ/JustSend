@@ -1,8 +1,10 @@
 // Module Web Workers, for work that would stall the page. Vite builds each one as an ES module
 // (vite.config.ts): import its address with `?worker&url` and start it with startWorker.
 //
-//   import transferWorker from './transfer.ts?worker&url';
-//   const worker = startWorker(transferWorker, 'transfer');
+//   import opfsWorkerUrl from '../workers/opfs.ts?worker&url';
+//   const worker = startWorker(opfsWorkerUrl, 'justsend-storage');
+//
+// The browser storage's Worker (opfs.ts, started by src/files/opfs-client.ts) is the only one.
 //
 // The CSP enforces Trusted Types (public/_headers), so a browser starts a Worker only from a TrustedScriptURL.
 // The CSP allows exactly one policy to make them, "justsend", created here and nowhere else, and it accepts
