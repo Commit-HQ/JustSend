@@ -75,7 +75,7 @@ describe('a WebSocket upgrade', () => {
 		expect(badOrigin.status).toBe(400);
 	});
 
-	it('limits a host to 20 rooms a minute from one address, but not senders', async () => {
+	it('limits a host to 20 rooms a minute from one address, counted apart from senders', async () => {
 		const headers = { 'CF-Connecting-IP': '203.0.113.7' };
 		const clients: Client[] = [];
 		for (let i = 0; i < 20; i++) clients.push(await Client.open(randomRoomId(), 'host', headers));

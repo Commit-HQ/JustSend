@@ -28,11 +28,16 @@
 	// The Free plan only offers SQLite-backed Durable Objects, so both classes are created as such. A class
 	// that's added later needs a new migration with a new tag; never edit this one.
 	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "Stats"] }],
-	// At most 20 host connections a minute from one address (docs/signaling.md#limits). The Workers rate
-	// limiting binding has no price of its own and keeps its counters in Cloudflare's memory, per location,
-	// so nothing about an address is ever stored. The key is a hash of the address, never the address.
+	// Per-address limits, each a minute long (docs/signaling.md#limits explains the numbers). An address is
+	// an IPv4 address or an IPv6 /64. Cloudflare lists no price for the Workers rate limiting binding,
+	// which keeps its counters in memory, per location, so nothing about an address is ever stored; the
+	// key is a hash of the address, never the address. A refused request still counts as a Worker request:
+	// the limits spare the Durable Objects, not the Worker's own daily quota.
 	"ratelimits": [
-		{ "name": "HOST_UPGRADES", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }
+		{ "name": "HOST_UPGRADES", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } },
+		{ "name": "SENDER_UPGRADES", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } },
+		{ "name": "HEALTH_CHECKS", "namespace_id": "1003", "simple": { "limit": 60, "period": 60 } },
+		{ "name": "STATS_READS", "namespace_id": "1004", "simple": { "limit": 10, "period": 60 } }
 	],
 	"vars": {
 		// The ICE servers the Room hands to both browsers, as a JSON array of RTCIceServer that the Worker
