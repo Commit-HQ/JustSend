@@ -37,9 +37,10 @@ export type Problem =
 	| { kind: 'offline' }
 	/**
 	 * The signaling server doesn't answer right now, though this browser is online: busy or briefly down.
-	 * A direct connection that is already open doesn't need it and carries on.
+	 * A direct connection that is already open doesn't need it and carries on; `channelOpen` says, for a
+	 * notice, whether there is one, so the page only says files keep going when they can.
 	 */
-	| { kind: 'server-unreachable' }
+	| { kind: 'server-unreachable'; channelOpen?: boolean }
 	/** Send page: the host's page is in the room but doesn't answer, as when it's asleep or frozen. */
 	| { kind: 'not-answering' }
 	| { kind: 'expired' }

@@ -57,14 +57,25 @@ export function problemMessage(
 				body: 'Check your internet connection, then try again.'
 			};
 		case 'server-unreachable':
-			if (where === 'notice')
+			if (where === 'notice') {
+				const title = 'Can’t reach the JustSend server right now';
+				// Only an open direct connection carries files without the server; without one, nothing moves.
+				if (problem.channelOpen)
+					return {
+						title,
+						body:
+							side === 'receive'
+								? 'Files already on their way keep coming over the direct connection. New senders can connect once it’s back. The link stays open.'
+								: 'Files already on their way keep going over the direct connection. JustSend keeps trying to reach the server.'
+					};
 				return {
-					title: 'Can’t reach the JustSend server right now',
+					title,
 					body:
 						side === 'receive'
-							? 'Files already on their way keep coming over the direct connection. New senders can connect once it’s back. The link stays open.'
-							: 'Files already on their way keep going over the direct connection. JustSend keeps trying to reach the server.'
+							? 'Senders can’t connect until it’s back. JustSend keeps trying, and the link stays open for up to 5 minutes.'
+							: 'Sending waits until it’s back: the connection to the recipient is set up through it. JustSend keeps trying for a few minutes.'
 				};
+			}
 			return {
 				title: 'Can’t reach the JustSend server',
 				body: 'It may be busy or briefly down. Try again in a minute.'

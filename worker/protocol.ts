@@ -190,6 +190,12 @@ export interface RoomRow {
 	expiresAt: number;
 	/** When the host's last socket dropped without `close`, or null while it is connected. */
 	hostAwaySince: number | null;
+	/**
+	 * While the host is away only: the token hash of the last sender that joined while it was here, so the
+	 * host's next socket can still tell that sender's new connection from a new sender (`returning`). It
+	 * rides on the write that marks the host away, and goes with the write that marks it back.
+	 */
+	lastSender?: string;
 }
 
 export function graceEndsAt(row: RoomRow): number | null {

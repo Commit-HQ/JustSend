@@ -12,7 +12,7 @@ JustSend runs in its own Cloudflare account, on the Free plan, with no payment m
 
 **Every deploy names that account.** `wrangler.jsonc` carries its `account_id`, so `wrangler deploy` can't land in whichever account the machine happens to be logged in to, such as a work account on Workers Paid; that was the one path to a bill. Until the dedicated account's ID is filled in, the value is a placeholder Wrangler refuses outright, so a deploy fails closed rather than guessing. `npm run deploy` refuses too, shows `wrangler whoami`, and asks before it builds and uploads.
 
-The worst that abuse can do is use up the day's free quota, which makes JustSend unavailable until it resets at 00:00 UTC. It can cost availability, never money. Per-address limits keep one address from spending the Durable Objects' share of it ([signaling.md](signaling.md#limits)); every request still counts toward the Worker's own daily requests, which no code inside the Worker can prevent.
+The worst that abuse can do is use up the day's free quota, which makes JustSend unavailable until it resets at 00:00 UTC. It can cost availability, never money. Per-address limits slow one address down, but can't stop a determined one with many addresses ([signaling.md](signaling.md#limits)). What they spare is only the Durable Objects' share: every request to `/api/*`, a refused one included, still counts toward the Worker's own 100,000 daily requests, which no limit inside the Worker can protect.
 
 ## No TURN relay in v0.1
 
@@ -76,7 +76,7 @@ The worst that abuse can do is use up the day's free quota, which makes JustSend
 
 **Context.** Handshakes restart after every lost connection. If both sides could start one, they could start at the same moment and cross. The host's `hello` carries its public key and a fresh nonce, and that nonce is what makes a replayed `init` fail ([§4.4](protocol.md#44-why-this-is-enough)).
 
-**Decision.** Only the host sends `hello`: when a sender joins, when the Room's `claimed` names a sender it has no working connection with, and when its connection to a sender still in the room dies. The sender is passive. A newer `hello` always wins, and the host answers only `init`s for its latest nonce. A sender whose connection died waits 2 seconds for the host's `hello`, then rejoins the room, which makes the host start over.
+**Decision.** Only the host sends `hello`: when a sender joins, when the Room's `claimed` names a sender other than the one it has a working connection with, and when its connection to a sender still in the room dies. The sender is passive. A newer `hello` always wins, and the host answers only `init`s for its latest nonce. A sender whose connection died waits 2 seconds for the host's `hello`, then rejoins the room, which makes the host start over.
 
 **Consequences.** Two handshakes never race, and the sender's side stays simple. Each handshake makes a new `RTCPeerConnection` with fresh keys, which are never reused.
 

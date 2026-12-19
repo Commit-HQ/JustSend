@@ -71,9 +71,12 @@ The Room answers a successful claim with:
 	"type": "claimed",
 	"iceServers": [{ "urls": "stun:stun.cloudflare.com:3478" }],
 	"expiresAt": 1766160000000, // ms since epoch: the room's hard end
-	"peer": "k3J9xQ2a" // the sender currently in the room, or null
+	"peer": "k3J9xQ2a", // the sender currently in the room, or null
+	"returning": true // only when `peer` is the sender the host had before; left out otherwise
 }
 ```
+
+`returning` in `claimed` means the same as in `peer-joined` (below): `peer` is the sender page the host had before, on a new connection it made while the host's socket was away. That happens when both sockets drop at once, as on one shared network that loses its internet for a moment, or on a deploy, which closes every socket, and the sender gets back first. The host keeps a direct connection that is still open with that page, and addresses its signals to the new peer id. The field was added after `claimed` itself: a browser that doesn't know it treats the sender as new and starts a handshake, which is the safe default.
 
 Then, in any order:
 
@@ -92,10 +95,11 @@ The host receives:
 { "type": "signal", "from": "<peerId>", "data": "<string>" }
 ```
 
-- `returning: true` says the sender that joined has the same token as the sender before it: the same page on a new connection, either taking over its own seat or coming back after its old socket closed. Its direct connection to the host may still be open, so the host keeps a working channel with it rather than starting over. The field is left out otherwise, so the frame is unchanged for every other join, and a browser that doesn't know it treats the join as new. The Room remembers the last sender's token hash in the host socket's attachment only, carried to the next host socket on a reclaim; a host that reconnected after its socket dropped gets no `returning` for the next join, which is the safe default.
+- `returning: true` says the sender that joined has the same token as the sender before it: the same page on a new connection, either taking over its own seat or coming back after its old socket closed. Its direct connection to the host may still be open, so the host keeps a working channel with it rather than starting over. The field is left out otherwise, so the frame is unchanged for every other join, and a browser that doesn't know it treats the join as new.
+- "The sender before it" is the last sender that joined while the host was in the room. The Room keeps its token hash in the host socket's attachment, and carries it to the next host socket on a reclaim. When the host's socket drops, the hash also goes into the room's row, in the same write that marks the host away, so a host that comes back after a real drop still knows it; the write that marks the host back removes it from the row. A sender that joins while the host is away doesn't change it, since there is no one to tell and nothing is written for a join.
 - A peer id is 8 base64url characters. `to` and `peer` must have that shape or the frame is a `bad-message`.
 - A `signal` or `kick` for anyone but the current sender is dropped silently (that sender may have just left or been replaced).
-- After a `kick`, the host gets `peer-left` for that sender like after any other departure. A kick only closes the socket: a sender that has the link can join again, and a browser must not reconnect by itself after `4002`.
+- After a `kick`, the host gets `peer-left` for that sender like after any other departure, including a sender socket the Room closed itself (`rate-limited`, `bad-message`, a binary or oversized frame). A kick only closes the socket: a sender that has the link can join again, and a browser must not reconnect by itself after `4002`.
 
 ## Sender
 
@@ -125,7 +129,7 @@ After joining, the sender sends and receives:
 ```jsonc
 { "type": "signal", "data": "<string>" }                   // always to the host
 { "type": "signal", "from": "host", "data": "<string>" }   // from the host
-{ "type": "host-left" }                                    // host's socket dropped; it has a grace period to return
+{ "type": "host-left" }                                    // host's socket dropped or was closed; it has a grace period to return
 { "type": "host-back" }                                    // host reclaimed the room: start the WebRTC negotiation over
 ```
 
@@ -169,7 +173,7 @@ Every fatal error is followed by closing the socket with `4004`, except `expired
 | `1003` | Binary frame                                                    |
 | `1009` | Frame too large                                                 |
 
-**Reconnecting.** A browser whose socket closes with `1006` or `1001` (network change, sleep) reconnects with the same token: the host with `claim`, the sender with `join`. On `4000`, `4001`, `4002`, `4003` or `4004` it does not reconnect by itself: the room has ended, another tab or connection of the same person has taken over, or the Room said why in the `error` before. The one exception is `rate-limited`: it ends only that socket, not the room, so the browser reconnects with the same token after a backoff, and the host keeps its link. A connection that fails before it opens is checked with [`/api/health`](#health). Once a browser has been in the room, a health check that says busy doesn't end anything either: it keeps trying, about once a minute, while its direct connection, if open, carries on.
+**Reconnecting.** A browser whose socket closes with `1006` or `1001` (network change, sleep) reconnects with the same token: the host with `claim`, the sender with `join`. On `4000`, `4001`, `4002`, `4003` or `4004` it does not reconnect by itself: the room has ended, another tab or connection of the same person has taken over, or the Room said why in the `error` before. The one exception is `rate-limited`: it ends only that socket, not the room, so the browser reconnects with the same token after a backoff, and the host keeps its link. A connection that fails before it opens is checked with [`/api/health`](#health). Once a browser has been in the room, a health check that says busy doesn't end the client either: it keeps trying, about once a minute, while its direct connection, if open, carries on. Whether to wait is the page's choice: a send page with no open direct connection stops at once on busy and after 3 minutes otherwise, since nothing can move without the Room ([architecture.md](architecture.md#when-something-drops)).
 
 **Staying under the frame limit.** A handshake costs the host about six frames (`hello`, `accept`, the sealed answer and ICE candidates), so the limit allows about twenty a minute. The host never answers joins faster than it can afford: it starts at most a few handshakes in a burst and then one every few seconds, and when it holds back, it starts one later only with the sender in the room at that moment. A script joining and leaving over and over gets a handful of `hello`s a minute, and the sender who stays gets its own within seconds.
 
@@ -182,7 +186,7 @@ Every fatal error is followed by closing the socket with `4004`, except `expired
 | Frame size                | 65,536 bytes; `data` at most 60,000 characters                                                       |
 | Frames per socket         | 120 per minute, a fixed window from the first frame of each minute (`rate-limited`); no lifetime cap |
 | Time to first frame       | 10 seconds                                                                                           |
-| Host grace period         | 5 minutes after the host's socket drops without `close`; then `host-gone` and the room ends          |
+| Host grace period         | 5 minutes after the host's socket drops or the Room closes it, without `close`; then `host-gone`     |
 | Room lifetime             | 24 hours from the first `claim`; then `expired`                                                      |
 | Rooms created per address | 20 host upgrades per minute (`429`)                                                                  |
 | Senders per address       | 30 sender upgrades per minute (`429`)                                                                |
@@ -207,16 +211,16 @@ Every fatal error is followed by closing the socket with `4004`, except `expired
 
 The Room has one alarm, and it is only moved when the deadline it guards actually changes, because every `setAlarm()` is a row written and every alarm that rings is a request. Deadlines that nobody needs to hear about at that moment are instead enforced at the next event (a frame, a connection, a socket closing, or the alarm), which costs nothing:
 
-| Deadline                         | Enforced by                                                                                                                                                                                                                                                                                                                                                                 |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Room lifetime (24 hours)         | The alarm, always: idle sockets must be closed and the row deleted. Set once, at the first `claim`.                                                                                                                                                                                                                                                                         |
-| Host grace period (5 minutes)    | The alarm, set when the host's socket drops and moved back to the hard end when it returns: a sender in the room must be told `host-gone`, and with nobody there the row must still be deleted when the link ends. Also at the next event, if that comes first: a sender who joins after the grace period gets `no-host`, and a host who claims after it starts a new room. |
-| Time to first frame (10 seconds) | At the next event, including the late socket's own first frame (`bad-message`). Such a socket holds no seat, so waiting costs nothing.                                                                                                                                                                                                                                      |
+| Deadline                         | Enforced by                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Room lifetime (24 hours)         | The alarm, always: idle sockets must be closed and the row deleted. Set once, at the first `claim`.                                                                                                                                                                                                                                                                                                                        |
+| Host grace period (5 minutes)    | The alarm, set when the host's socket drops (or the Room closes it, as for `rate-limited`) and moved back to the hard end when it returns: a sender in the room must be told `host-gone`, and with nobody there the row must still be deleted when the link ends. Also at the next event, if that comes first: a sender who joins after the grace period gets `no-host`, and a host who claims after it starts a new room. |
+| Time to first frame (10 seconds) | At the next event, including the late socket's own first frame (`bad-message`). Such a socket holds no seat, so waiting costs nothing.                                                                                                                                                                                                                                                                                     |
 
 ## What the Room keeps
 
 - Per socket, in its WebSocket attachment: role, whether it has claimed or joined, connection time, this minute's frame count, for a sender its peer id, `SHA-256(token)` and whether it has reported, and for the host the last sender's `SHA-256(token)` (for `returning`).
-- In Durable Object storage, one row: the host's token hash, when the room was created and ends, and since when the host has been away, if it is. It is written when the room is created, when the host leaves and when it comes back, never for a message.
+- In Durable Object storage, one row: the host's token hash, when the room was created and ends, and since when the host has been away, if it is, with the last sender's `SHA-256(token)` while it is. It is written when the room is created, when the host leaves and when it comes back, never for a message.
 - Nothing else. No addresses, no room ids in logs, no message contents. The Room holds no state in memory: it reads the sockets (`getWebSockets()`), their attachments and that row at every event, because it can be evicted from memory at any time while sockets stay open.
 - When the room ends, all sockets are closed and the row and the alarm are deleted (`deleteAll()`). That includes a host that leaves with nobody sending: the row goes when its grace period ends.
 

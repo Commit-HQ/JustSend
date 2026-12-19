@@ -135,5 +135,15 @@ export function isConnectionNotice(problem: Problem | null): boolean {
 	);
 }
 
+/**
+ * A notice as the page shows it: an unreachable server's says whether a direct connection is open, which
+ * can change while the notice stays.
+ */
+export function noticeForView(notice: Problem | null, channelOpen: boolean): Problem | null {
+	return notice?.kind === 'server-unreachable'
+		? { kind: 'server-unreachable', channelOpen }
+		: notice;
+}
+
 /** The developer detail of a connection that dropped and didn't come back in time. */
 export const CONNECTION_LOST = 'connection lost';

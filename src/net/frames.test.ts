@@ -24,8 +24,19 @@ describe('the Room’s frames', () => {
 				{ urls: ['turn:a', 'turn:b'], username: 'u', credential: 'c' }
 			],
 			expiresAt: 1766160000000,
-			peer: null
+			peer: null,
+			returning: false
 		});
+		// A sender back on a new connection while the host was away; `returning` without a peer means nothing.
+		expect(
+			parse({ type: 'claimed', iceServers: [], expiresAt: 1, peer: 'k3J9xQ2a', returning: true })
+		).toMatchObject({ peer: 'k3J9xQ2a', returning: true });
+		expect(
+			parse({ type: 'claimed', iceServers: [], expiresAt: 1, peer: null, returning: true })
+		).toMatchObject({ peer: null, returning: false });
+		expect(
+			parse({ type: 'claimed', iceServers: [], expiresAt: 1, peer: 'k3J9xQ2a', returning: 'yes' })
+		).toMatchObject({ returning: false });
 		expect(
 			parse({ type: 'joined', peerId: 'k3J9xQ2a', iceServers: [], hostPresent: false })
 		).toEqual({ type: 'joined', peerId: 'k3J9xQ2a', iceServers: [], hostPresent: false });

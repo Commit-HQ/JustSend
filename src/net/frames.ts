@@ -30,6 +30,11 @@ export interface ClaimedFrame {
 	expiresAt: number;
 	/** The sender already in the room, or null. */
 	peer: string | null;
+	/**
+	 * `peer` is the same sender page as the one before, on a new connection made while the host's socket
+	 * was away (docs/signaling.md). False when the Room leaves the field out, which older Rooms always do.
+	 */
+	returning: boolean;
 }
 
 /** The sender's answer to `join`. */
@@ -94,7 +99,13 @@ export function parseServerFrame(text: string): ServerFrame | null {
 			const servers = iceServers(f.iceServers);
 			if (!servers || typeof f.expiresAt !== 'number' || !Number.isFinite(f.expiresAt)) return null;
 			if (f.peer !== null && !isPeerId(f.peer)) return null;
-			return { type: 'claimed', iceServers: servers, expiresAt: f.expiresAt, peer: f.peer };
+			return {
+				type: 'claimed',
+				iceServers: servers,
+				expiresAt: f.expiresAt,
+				peer: f.peer,
+				returning: f.peer !== null && f.returning === true
+			};
 		}
 		case 'joined': {
 			const servers = iceServers(f.iceServers);

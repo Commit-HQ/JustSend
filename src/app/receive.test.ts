@@ -115,6 +115,52 @@ describe('the receive page and a returning sender', () => {
 		expect(link.received).toEqual([sealed]);
 	});
 
+	it('keeps the open channel when both sockets dropped and the sender came back first', async () => {
+		const page = await receivePage();
+		await connectedSender(page, 'peerAAAA');
+		const signaling = page.fakes.signaling();
+		const link = page.fakes.link();
+		signaling.frame({ type: 'peer-left', peer: 'peerAAAA' });
+		signaling.emit({ type: 'down' });
+		const before = signaling.sent.length;
+
+		// Back in the room, where the sender already is on its new connection.
+		signaling.claimed('peerBBBB', true);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(signaling.sent.length).toBe(before);
+		expect(link.closed).toBe(false);
+		expect(page.fakes.links).toHaveLength(1);
+		link.options.send('late-candidate');
+		expect(signaling.sent.at(-1)).toMatchObject({ to: 'peerBBBB', data: 'late-candidate' });
+	});
+
+	it('keeps the open channel when both sockets dropped and the host came back first', async () => {
+		const page = await receivePage();
+		await connectedSender(page, 'peerAAAA');
+		const signaling = page.fakes.signaling();
+		const link = page.fakes.link();
+		signaling.emit({ type: 'down' });
+		const before = signaling.sent.length;
+
+		signaling.claimed(null);
+		signaling.frame({ type: 'peer-joined', peer: 'peerBBBB', returning: true });
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(signaling.sent.length).toBe(before);
+		expect(link.closed).toBe(false);
+		expect(page.fakes.links).toHaveLength(1);
+	});
+
+	it('starts over when the sender it finds on coming back isn’t the one it had', async () => {
+		const page = await receivePage();
+		await connectedSender(page, 'peerAAAA');
+		const signaling = page.fakes.signaling();
+		const link = page.fakes.link();
+		signaling.emit({ type: 'down' });
+		signaling.claimed('peerBBBB', false);
+		expect(hellos(page, 'peerBBBB')).toHaveLength(1);
+		expect(link.closed).toBe(true);
+	});
+
 	it('starts over with a sender that isn’t returning', async () => {
 		const page = await receivePage();
 		await connectedSender(page, 'peerAAAA');
@@ -203,7 +249,7 @@ describe('the receive page without the Room', () => {
 		const signaling = page.fakes.signaling();
 		signaling.emit({ type: 'down' });
 		signaling.emit({ type: 'retrying', health: 'busy' });
-		expect(session(page).notice).toEqual({ kind: 'server-unreachable' });
+		expect(session(page).notice).toEqual({ kind: 'server-unreachable', channelOpen: true });
 		await vi.advanceTimersByTimeAsync(ROOM_HOST_GRACE_MS + 60_000);
 		expect(page.ui.last.screen).toBe('session');
 		expect(page.fakes.link().closed).toBe(false);
@@ -224,6 +270,14 @@ describe('the receive page without the Room', () => {
 		expect(page.ui.last).toMatchObject({ screen: 'ended', reason: { kind: 'offline' } });
 	});
 
+	it('says whether a direct connection is open, so the notice only promises files when one is', async () => {
+		const page = await receivePage();
+		const signaling = page.fakes.signaling();
+		signaling.emit({ type: 'down' });
+		signaling.emit({ type: 'retrying', health: 'ok' });
+		expect(session(page).notice).toEqual({ kind: 'server-unreachable', channelOpen: false });
+	});
+
 	it('forgets the lost time when the Room is back', async () => {
 		const page = await receivePage();
 		const signaling = page.fakes.signaling();
@@ -239,7 +293,7 @@ describe('the receive page without the Room', () => {
 		const page = await receivePage();
 		await connectedSender(page, 'peerAAAA');
 		page.fakes.signaling().emit({ type: 'ended', end: { kind: 'error', code: 'capacity' } });
-		expect(session(page).notice).toEqual({ kind: 'server-unreachable' });
+		expect(session(page).notice).toEqual({ kind: 'server-unreachable', channelOpen: true });
 		expect(page.fakes.link().closed).toBe(false);
 		page.fakes.link().ended('disconnected');
 		expect(page.ui.last).toMatchObject({ screen: 'ended', reason: { kind: 'busy-today' } });

@@ -39,6 +39,19 @@ function ageSockets(roomId: string, ms: number): Promise<void> {
 	});
 }
 
+/** Uses up this minute's frames on the sockets of one role, so their next frame breaks the limit. */
+function fillFrameWindow(roomId: string, role: 'host' | 'sender'): Promise<void> {
+	return runInDurableObject(roomStub(roomId), (_, state) => {
+		for (const ws of state.getWebSockets(role)) {
+			const att = ws.deserializeAttachment() as { count: object };
+			ws.serializeAttachment({
+				...att,
+				count: { windowStart: Date.now(), inWindow: LIMITS.framesPerMinute }
+			});
+		}
+	});
+}
+
 async function storageIsEmpty(roomId: string): Promise<boolean> {
 	return runInDurableObject(roomStub(roomId), async (_, state) => {
 		const keys = await state.storage.list();
@@ -234,6 +247,74 @@ describe('a sender', () => {
 		expect(await reclaimed.client.next()).toMatchObject({
 			peer: again.joined.peerId,
 			returning: true
+		});
+	});
+
+	describe('whose socket drops along with the host’s (one network, or a deploy)', () => {
+		/** A host and a sender in the room, then both sockets gone: the host's first. */
+		async function bothDropped() {
+			const roomId = randomRoomId();
+			const hostToken = randomToken();
+			const token = randomToken();
+			const host = await Client.host(roomId, hostToken);
+			const first = await Client.sender(roomId, token);
+			await host.client.next(); // peer-joined
+			host.client.close();
+			expect(await first.client.next()).toEqual({ type: 'host-left' });
+			first.client.close();
+			// The client sees its close once the Room has handled it.
+			await first.client.closed;
+			return { roomId, hostToken, token, first };
+		}
+
+		it('is returning when the host comes back first', async () => {
+			const { roomId, hostToken, token } = await bothDropped();
+			const back = await Client.host(roomId, hostToken);
+			expect(back.claimed.peer).toBeNull();
+			expect(back.claimed).not.toHaveProperty('returning');
+			const again = await Client.sender(roomId, token);
+			expect(again.joined.hostPresent).toBe(true);
+			expect(await back.client.next()).toEqual({
+				type: 'peer-joined',
+				peer: again.joined.peerId,
+				returning: true
+			});
+		});
+
+		it('is named returning in claimed when it comes back first', async () => {
+			const { roomId, hostToken, token, first } = await bothDropped();
+			const again = await Client.sender(roomId, token);
+			expect(again.joined.hostPresent).toBe(false);
+			expect(again.joined.peerId).not.toBe(first.joined.peerId);
+			const back = await Client.host(roomId, hostToken);
+			expect(back.claimed).toMatchObject({ peer: again.joined.peerId, returning: true });
+			expect(await again.client.next()).toEqual({ type: 'host-back' });
+			// The host's signals reach the sender's new connection.
+			back.client.send({ type: 'signal', to: again.joined.peerId, data: 'candidate' });
+			expect(await again.client.next()).toEqual({
+				type: 'signal',
+				from: 'host',
+				data: 'candidate'
+			});
+		});
+
+		it('is not confused with another sender who joined while the host was away', async () => {
+			const { roomId, hostToken } = await bothDropped();
+			const other = await Client.sender(roomId);
+			const back = await Client.host(roomId, hostToken);
+			expect(back.claimed.peer).toBe(other.joined.peerId);
+			expect(back.claimed).not.toHaveProperty('returning');
+		});
+
+		it('is remembered in the row only while the host is away, in the write that says so', async () => {
+			const { roomId, hostToken } = await bothDropped();
+			const away = await row(roomId);
+			expect(away?.hostAwaySince).toEqual(expect.any(Number));
+			expect(away?.lastSender).toMatch(/^[A-Za-z0-9_-]{43}$/);
+			await Client.host(roomId, hostToken);
+			const back = await row(roomId);
+			expect(back?.hostAwaySince).toBeNull();
+			expect(back).not.toHaveProperty('lastSender');
 		});
 	});
 
@@ -460,6 +541,46 @@ describe('alarms', () => {
 		sender.send({ type: 'join', token: randomToken() });
 		await expectError(sender, 'no-host');
 		expect(await storageIsEmpty(roomId)).toBe(true);
+	});
+
+	it('give a host the Room closed itself the same grace period as one whose socket dropped', async () => {
+		const roomId = randomRoomId();
+		const host = await Client.host(roomId);
+		const sender = await Client.sender(roomId);
+		await host.client.next(); // peer-joined
+		await fillFrameWindow(roomId, 'host');
+		host.client.send({ type: 'signal', to: sender.joined.peerId, data: 'one too many' });
+		await expectError(host.client, 'rate-limited');
+		expect(await sender.client.next()).toEqual({ type: 'host-left' });
+		const away = await row(roomId);
+		expect(away?.hostAwaySince).toEqual(expect.any(Number));
+		expect(await alarm(roomId)).toBe(away!.hostAwaySince! + LIMITS.hostGraceMs);
+
+		// A page that never comes back: the room ends with its grace period, not at its hard end.
+		await age(roomId, LIMITS.hostGraceMs);
+		expect(await runDurableObjectAlarm(roomStub(roomId))).toBe(true);
+		await expectError(sender.client, 'host-gone');
+		expect(await storageIsEmpty(roomId)).toBe(true);
+	});
+
+	it('start the grace period for a host closed for a binary frame too, with nobody waiting', async () => {
+		const roomId = randomRoomId();
+		const host = await Client.host(roomId);
+		host.client.send(new Uint8Array([1]).buffer);
+		expect(await host.client.closeCode()).toBe(1003);
+		await vi.waitFor(async () => expect((await row(roomId))?.hostAwaySince).not.toBeNull());
+	});
+
+	it('tell the host when the Room closes its sender, as when the sender leaves', async () => {
+		const roomId = randomRoomId();
+		const host = await Client.host(roomId);
+		const sender = await Client.sender(roomId);
+		await host.client.next(); // peer-joined
+		await fillFrameWindow(roomId, 'sender');
+		sender.client.send({ type: 'signal', data: 'one too many' });
+		await expectError(sender.client, 'rate-limited');
+		expect(await host.client.next()).toEqual({ type: 'peer-left', peer: sender.joined.peerId });
+		expect(await host.client.drain()).toEqual([]);
 	});
 
 	it('stay at the grace period once set, even if the waiting sender leaves', async () => {
