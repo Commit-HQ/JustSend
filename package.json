@@ -8,7 +8,7 @@
 	"scripts": {
 		"dev": "vite dev",
 		"build": "vite build",
-		"preview": "wrangler dev --port 4173 --var ICE_SERVERS:[] --show-interactive-dev-session=false",
+		"preview": "wrangler dev --var ICE_SERVERS:[] --show-interactive-dev-session=false",
 		"types": "wrangler types --strict-vars=false",
 		"check": "wrangler types --strict-vars=false --check && tsc -p src && tsc -p worker && tsc -p .",
 		"lint": "prettier --check .",

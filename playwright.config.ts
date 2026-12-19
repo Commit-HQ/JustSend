@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const port = 4173;
+// E2E_PORT lets several checkouts of the repository run the suite side by side.
+const port = Number(process.env.E2E_PORT ?? 4173);
 
 // The end-to-end tests run against the production build, served by Wrangler the way Cloudflare serves it,
 // so public/_headers and its CSP apply. `npm run preview` hands the browsers no ICE servers.
@@ -28,7 +29,7 @@ export default defineConfig({
 		}
 	],
 	webServer: {
-		command: 'npm run build && npm run preview',
+		command: `npm run build && npm run preview -- --port ${port}`,
 		url: `http://localhost:${port}`,
 		reuseExistingServer: !process.env.CI,
 		timeout: 180_000,
