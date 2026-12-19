@@ -201,13 +201,20 @@ export function numberedName(name: string, n: number): string {
 /** Hands out unique names within one session. */
 export class NameRegistry {
 	readonly #taken = new Set<string>();
+	// Where to start numbering each name's next copy, so a batch of many same-named files doesn't try every
+	// number it already handed out, which made claiming quadratic.
+	readonly #next = new Map<string, number>();
 
 	/** Sanitizes `raw` and returns a name no earlier claim in this registry collides with. */
 	claim(raw: unknown): string {
 		const name = sanitizeName(raw);
 		let candidate = name;
-		for (let n = 2; this.#taken.has(collisionKey(candidate)); n++) {
-			candidate = numberedName(name, n);
+		if (this.#taken.has(collisionKey(name))) {
+			const key = collisionKey(name);
+			let n = this.#next.get(key) ?? 2;
+			do candidate = numberedName(name, n++);
+			while (this.#taken.has(collisionKey(candidate)));
+			this.#next.set(key, n);
 		}
 		this.#taken.add(collisionKey(candidate));
 		return candidate;
@@ -216,11 +223,14 @@ export class NameRegistry {
 	/** Gives a name back, for a file that was abandoned before anyone saw it. */
 	release(name: string): void {
 		this.#taken.delete(collisionKey(name));
+		// Its number may be free again: numbering starts over, so it's handed out before higher ones.
+		this.#next.clear();
 	}
 
 	/** Forgets every name, when the session's files are cleared. */
 	clear(): void {
 		this.#taken.clear();
+		this.#next.clear();
 	}
 }
 

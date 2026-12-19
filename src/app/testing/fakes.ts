@@ -257,11 +257,13 @@ const nextTurn = (): Promise<void> =>
  * schedule while the tests' timers are fake. setImmediate stays real (see fakeTimers).
  */
 export async function until(check: () => boolean, what = 'the condition'): Promise<void> {
-	for (let i = 0; i < 2_000; i++) {
-		if (check()) return;
+	// A deadline in real time, not a count of turns: on a slow, busy machine such as a CI runner, the crypto
+	// can take longer than thousands of turns. It stays under Vitest's 5 s, so this error is the one shown.
+	const deadline = performance.now() + 4_000;
+	while (!check()) {
+		if (performance.now() > deadline) throw new Error(`timed out waiting for ${what}`);
 		await nextTurn();
 	}
-	throw new Error(`timed out waiting for ${what}`);
 }
 
 /** Lets real promises (crypto, in-memory channels) run for a while, for checking that nothing happens. */
