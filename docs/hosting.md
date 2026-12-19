@@ -37,7 +37,7 @@ Optional. Add the domain to the account as a zone on the Free plan, then name it
 
 Keep the domain's registration outside this account. Buying it through Cloudflare's registrar needs a payment method, and this account must not have one.
 
-The public instance turns the `workers.dev` address off (`"workers_dev": false` in `wrangler.jsonc`), so every request goes through the domain's zone and its rate limiting rule ([below](#a-rate-limiting-rule-in-front-of-the-worker)). Without a custom domain, set it to `true`: `workers.dev` is then the only address. Version preview addresses are off (`"preview_urls": false`).
+The public instance turns the `workers.dev` address off (`"workers_dev": false` in `wrangler.jsonc`), so it has one address, and every request goes through the domain's zone, where a rate limiting rule can stand in front of the Worker ([below](#a-rate-limiting-rule-in-front-of-the-worker)). Without a custom domain, set it to `true`: `workers.dev` is then the only address. Version preview addresses are off (`"preview_urls": false`).
 
 The pages are sent with `Strict-Transport-Security: max-age=31536000` (`public/_headers`), so browsers that have visited once only use HTTPS for a year. It leaves out `includeSubDomains` and `preload` on purpose: on a custom domain, the domain's other subdomains aren't this site's to force onto HTTPS. `workers.dev` is on the browsers' HSTS preload list as a whole anyway.
 
@@ -77,7 +77,7 @@ The worst that abuse can do is use up the day's quota, and that costs nothing. P
 
 ### A rate limiting rule in front of the Worker
 
-With a custom domain, the zone's Free plan includes one WAF rate limiting rule, which Cloudflare applies before the Worker runs, so a request it blocks never counts toward the Worker's daily requests. The public instance has one, and `"workers_dev": false` leaves no address that goes around it. In the dashboard, open the domain's zone, then **Security → Security rules → Create rule → Rate limiting rule**:
+With a custom domain, the zone's Free plan includes one WAF rate limiting rule, which Cloudflare applies before the Worker runs, so a request it blocks never counts toward the Worker's daily requests. Set `"workers_dev": false` with it, so no address goes around it. The public instance has no such rule for now: its zone's one rule is taken by another site. In the dashboard, open the domain's zone, then **Security → Security rules → Create rule → Rate limiting rule**:
 
 - **If incoming requests match:** URI Path starts with `/api/rooms/`, or URI Path equals `/api/health`, or URI Path equals `/api/stats`. The Free plan matches on the path only, not the host, so these name JustSend's own addresses rather than all of `/api/`, which other sites on the same zone may use.
 - **With the same characteristics:** IP, the only one the Free plan has.
