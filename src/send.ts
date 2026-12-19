@@ -1,9 +1,13 @@
 // The send page (/to#…): the person with the link picks files and sends them.
 import './styles/app.css';
 import { startSend } from './app/send';
+import { purgeLeftovers } from './files/purge';
 import { mountFooter, mountSend, type SendActions } from './ui';
 
 mountFooter();
+// Received files that a closed receive tab left in this browser's storage go as soon as any JustSend page
+// opens, not only the start page. A live receive tab holds a lock on its own files, so they stay.
+void purgeLeftovers();
 
 const idle = () => undefined;
 

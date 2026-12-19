@@ -54,7 +54,7 @@ Any recent browser with WebRTC can send. Where received files go depends on the 
 
 A browser that has `showDirectoryPicker` uses a folder. One that doesn't, but can write to the origin private file system from a Worker, uses browser storage. Firefox may ask to allow persistent storage when you press Create link; allowing it gives large files more room.
 
-Files in browser storage stay there while the page is open, saved or not. **Clear** deletes them at once. Once the page is closed or reloaded, files you didn't save can't be saved anymore, and JustSend deletes them the next time you open its start page in that browser.
+Files in browser storage stay there while the page is open, saved or not. **Clear** deletes them at once. Once the page is closed or reloaded, files you didn't save can't be saved anymore, and JustSend deletes them the next time you open any of its pages in that browser.
 
 ## Limits
 
