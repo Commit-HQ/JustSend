@@ -17,16 +17,16 @@ Upgrade: websocket
 
 The Worker answers before upgrading, checking in this order, with a JSON body `{"error": "<code>"}`:
 
-| Status | Code               | When                                                                       |
-| ------ | ------------------ | -------------------------------------------------------------------------- |
-| `426`  | `upgrade-required` | Not a WebSocket upgrade                                                    |
-| `400`  | `bad-room-id`      | Malformed `roomId`                                                         |
-| `400`  | `bad-role`         | Missing or unknown `role`                                                  |
-| `400`  | `bad-version`      | `v` isn't `1`                                                              |
-| `403`  | `bad-origin`       | `Origin` missing or not the request's own                                  |
-| `429`  | `rate-limited`     | Too many rooms claimed from one address (host only), see [Limits](#limits) |
-| `503`  | `capacity`         | A Durable Object couldn't be reached, see [Running out of quota](#quota)   |
-| `500`  | `internal`         | The deployment is misconfigured (`ICE_SERVERS` isn't a JSON array)         |
+| Status | Code               | When                                                                                    |
+| ------ | ------------------ | --------------------------------------------------------------------------------------- |
+| `426`  | `upgrade-required` | Not a WebSocket upgrade                                                                 |
+| `400`  | `bad-room-id`      | Malformed `roomId`                                                                      |
+| `400`  | `bad-role`         | Missing or unknown `role`                                                               |
+| `400`  | `bad-version`      | `v` isn't `1`                                                                           |
+| `403`  | `bad-origin`       | `Origin` missing or not the request's own                                               |
+| `429`  | `rate-limited`     | Too many rooms claimed from one address (host only), see [Limits](#limits)              |
+| `503`  | `capacity`         | A Durable Object couldn't be reached, see [Running out of quota](#running-out-of-quota) |
+| `500`  | `internal`         | The deployment is misconfigured (`ICE_SERVERS` isn't a JSON array)                      |
 
 A browser can't read the status of a failed WebSocket upgrade: it only sees the socket close with `1006`. So when a connection fails before `claimed` or `joined`, the browser asks [`GET /api/health`](#health) to tell "busy today" from "offline".
 
@@ -49,7 +49,7 @@ Each call is one Worker request and one Durable Object request, so browsers call
 
 - Text frames only, each one JSON object with a string `type`. Fields the Room doesn't know are ignored. Binary frames close the socket with `1003`.
 - A frame is at most 65,536 bytes of UTF-8. Larger closes with `1009`.
-- The literal text `ping` is answered with `pong` by the runtime without waking the Room, and doesn't count toward the frame limits. Browsers send it every **50 seconds**, see [Keeping the socket open](#ping).
+- The literal text `ping` is answered with `pong` by the runtime without waking the Room, and doesn't count toward the frame limits. Browsers send it every **50 seconds**, see [Keeping the socket open](#keeping-the-socket-open).
 - Anything else that doesn't parse, has an unknown `type`, has a malformed field, or comes in the wrong order gets an `error` with code `bad-message` and the socket is closed.
 
 ## Host
@@ -201,13 +201,13 @@ The Room has one alarm, and it is only moved when the deadline it guards actuall
 - Nothing else. No addresses, no room ids in logs, no message contents. The Room holds no state in memory: it reads the sockets (`getWebSockets()`), their attachments and that row at every event, because it can be evicted from memory at any time while sockets stay open.
 - When the room ends, all sockets are closed and the row and the alarm are deleted (`deleteAll()`).
 
-## Keeping the socket open {#ping}
+## Keeping the socket open
 
 Cloudflare closes a WebSocket after a while with no data in either direction (commonly about 100 seconds), and so can proxies and NATs on the way. The browsers send `ping` every **50 seconds**, which keeps them well inside that. Chrome throttles timers in tabs hidden for a while to one wake-up a minute, which stretches any interval under 60 seconds to 60 at most; an interval of 60 seconds or more could stretch towards 120 and be cut off. A browser that gets no `pong` within two intervals treats the socket as dead and reconnects.
 
 Cloudflare documents that auto-responses cost no duration, but not whether the incoming `ping` counts as a request. This contract assumes it does, as an incoming WebSocket message at 20 to 1: one socket pinging every 50 seconds for a day is 1,728 messages, or about 86 of the Free plan's 100,000 daily Durable Object requests. A host waiting a whole day costs that; a sender only pings during its transfer.
 
-## Running out of quota {#quota}
+## Running out of quota
 
 On the Workers Free plan, going over a daily limit refuses requests until 00:00 UTC; nothing is billed ([decisions.md](decisions.md)).
 
