@@ -21,7 +21,7 @@ Host JustSend in a Cloudflare account of its own, on the Free plan, with no paym
 
 ## Deploy
 
-You need Node.js 24, npm, and the repository set up as in the [README](../README.md#run-it-locally).
+You need Node.js 24, npm, and the repository set up as in [development.md](development.md#run-it-locally).
 
 1. Run `npx wrangler login` and sign in with a login that can use the dedicated account.
 2. Run `npm run validate`. It runs every check CI runs, builds, and ends with `wrangler deploy --dry-run`, which uploads nothing.
