@@ -68,14 +68,28 @@ function expandIpv6(address: string): number[] | null {
 }
 
 /**
+ * Whether the address is this machine's own: local development and the end-to-end tests, where Miniflare
+ * reports the loopback address. Cloudflare never reports one for a visitor, who reaches it over the
+ * internet, so exempting it changes nothing in production; it keeps a test suite that opens dozens of
+ * links and senders from one address from tripping limits meant for strangers.
+ */
+export function isLoopback(address: string): boolean {
+	const trimmed = address.trim().toLowerCase();
+	// IPv4's 127.0.0.0/8, also when written as an IPv4-mapped IPv6 address.
+	if (addressKey(trimmed).startsWith('127.')) return true;
+	const groups = trimmed.includes(':') ? expandIpv6(trimmed) : null;
+	return groups !== null && groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1;
+}
+
+/**
  * Whether the request's address is still within `limiter`'s limit. Cloudflare always sets
  * CF-Connecting-IP in production (and clients can't override it); a request without one, which only
- * happens in tests and local development, isn't limited. The limiters are separate, so being refused one
+ * happens in tests and local development, isn't limited, and neither is the loopback address. The limiters are separate, so being refused one
  * kind of request never counts against another.
  */
 export async function withinLimit(request: Request, env: Env, limiter: Limiter): Promise<boolean> {
 	const address = request.headers.get('CF-Connecting-IP');
-	if (!address) return true;
+	if (!address || isLoopback(address)) return true;
 	try {
 		const key = await sha256(`${limiter}:${addressKey(address)}`);
 		const { success } = await env[limiter].limit({ key });

@@ -1,7 +1,7 @@
 import { env, exports } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import worker from './index';
-import { addressKey } from './limits';
+import { addressKey, isLoopback } from './limits';
 import { Client, ORIGIN, randomRoomId, upgrade } from './test-client';
 
 // The per-address limits (docs/signaling.md#limits). The rate limiting binding's counters live for the
@@ -44,6 +44,31 @@ describe('the address a limit counts', () => {
 	it('is what was given, if it is not an address', () => {
 		for (const text of ['unknown', '1:2:3', '1::2::3', '12345::', 'g::1', '::1.2.3.256'])
 			expect(addressKey(text), text).toBe(text);
+	});
+});
+
+describe('the loopback address', () => {
+	it('is this machine, in IPv4, IPv6 and IPv4-mapped forms', () => {
+		for (const address of ['127.0.0.1', '127.1.2.3', '::1', '0:0:0:0:0:0:0:1', '::ffff:127.0.0.1'])
+			expect(isLoopback(address), address).toBe(true);
+		for (const address of [
+			'128.0.0.1',
+			'203.0.113.7',
+			'::2',
+			'::',
+			'2001:db8::1',
+			'::ffff:203.0.113.7',
+			'x'
+		])
+			expect(isLoopback(address), address).toBe(false);
+	});
+
+	it('is never limited, as in local development and the end-to-end tests', async () => {
+		const address = from('127.0.0.1');
+		const clients: Client[] = [];
+		for (let i = 0; i < 40; i++) clients.push(await Client.open(randomRoomId(), 'sender', address));
+		for (let i = 0; i < 25; i++) clients.push(await Client.open(randomRoomId(), 'host', address));
+		for (const client of clients) client.close();
 	});
 });
 
