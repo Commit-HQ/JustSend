@@ -25,6 +25,27 @@ interface Row {
 	button: HTMLButtonElement | null;
 	buttonKind: 'remove' | 'save' | null;
 	fileName: string;
+	/** formatBytes(size), made only when the size changes: the size of a file never does mid-transfer. */
+	sizeBytes: number;
+	sizeText: string;
+	/** What the row last showed, so a row whose file didn't change is skipped without touching the DOM. */
+	shown: Shown | null;
+}
+
+type Shown = Readonly<Pick<FileRow, 'name' | 'size' | 'confirmed' | 'state' | 'saved'>> & {
+	readonly mode: ListMode;
+};
+
+function unchanged(shown: Shown | null, file: FileRow, mode: ListMode): boolean {
+	return (
+		shown !== null &&
+		shown.mode === mode &&
+		shown.state === file.state &&
+		shown.confirmed === file.confirmed &&
+		shown.size === file.size &&
+		shown.saved === file.saved &&
+		shown.name === file.name
+	);
 }
 
 export interface ListHandlers {
@@ -139,11 +160,25 @@ export class FileList {
 			iconName: null,
 			button: null,
 			buttonKind: null,
-			fileName: ''
+			fileName: '',
+			sizeBytes: -1,
+			sizeText: '',
+			shown: null
 		};
 	}
 
 	#updateRow(row: Row, file: FileRow, mode: ListMode): void {
+		// The view hands over every row on every frame, but in a batch of a thousand files only one or two
+		// move between frames. Skipping the rest keeps a long list as cheap per frame as a short one.
+		if (unchanged(row.shown, file, mode)) return;
+		row.shown = {
+			name: file.name,
+			size: file.size,
+			confirmed: file.confirmed,
+			state: file.state,
+			saved: file.saved,
+			mode
+		};
 		setData(row.item, 'state', file.state);
 		setData(row.item, 'mode', mode);
 		if (row.fileName !== file.name) {
@@ -154,9 +189,13 @@ export class FileList {
 			setAttr(row.name, 'title', file.name);
 			if (row.button) this.#labelButton(row);
 		}
-		setText(row.size, formatBytes(file.size));
+		if (row.sizeBytes !== file.size) {
+			row.sizeBytes = file.size;
+			row.sizeText = formatBytes(file.size);
+			setText(row.size, row.sizeText);
+		}
 		// "2.4 MB · Saved", or "42% of 1.2 GB" while it moves.
-		const size = formatBytes(file.size);
+		const size = row.sizeText;
 		setText(
 			row.status,
 			mode === 'pick'

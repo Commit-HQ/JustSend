@@ -10,11 +10,40 @@ export interface FormatOptions {
 
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'] as const;
 
+// Building an Intl formatter costs far more than using one: a list of a thousand files is formatted on
+// every frame, and making a NumberFormat per call once took more than half the main thread. Formatters
+// are immutable, so each (locale, options) pair is made once and kept. The key set is tiny: a page uses
+// one locale (tests pin a few), and these functions pass a handful of fixed option sets.
+const formatters = new Map<string, Intl.NumberFormat | Intl.DateTimeFormat>();
+
+function numberFormat(locale: string | undefined, digits: 0 | 1): Intl.NumberFormat {
+	const key = `n|${locale ?? ''}|${digits}`;
+	let format = formatters.get(key) as Intl.NumberFormat | undefined;
+	if (!format) {
+		format = new Intl.NumberFormat(locale, { maximumFractionDigits: digits });
+		formatters.set(key, format);
+	}
+	return format;
+}
+
+function dateFormat(
+	name: string,
+	locale: string | undefined,
+	timeZone: string | undefined,
+	options: Intl.DateTimeFormatOptions
+): Intl.DateTimeFormat {
+	const key = `d|${name}|${locale ?? ''}|${timeZone ?? ''}`;
+	let format = formatters.get(key) as Intl.DateTimeFormat | undefined;
+	if (!format) {
+		format = new Intl.DateTimeFormat(locale, { ...options, timeZone });
+		formatters.set(key, format);
+	}
+	return format;
+}
+
 /** One decimal below 10 ("1.2 GB"), whole numbers from 10 ("42 MB"), like the operating systems show. */
 function amount(value: number, locale?: string): string {
-	return new Intl.NumberFormat(locale, {
-		maximumFractionDigits: value < 9.95 ? 1 : 0
-	}).format(value);
+	return numberFormat(locale, value < 9.95 ? 1 : 0).format(value);
 }
 
 /** Bytes in decimal units, as the operating system shows file sizes: "980 KB", "1.2 GB". */
@@ -59,24 +88,22 @@ export function percent(done: number, total: number): number {
 /** "14:05" or "2:05 PM", as the locale writes the time. */
 export function formatClock(time: number, options: FormatOptions = {}): string {
 	// 24-hour locales write "01:00", 12-hour ones "1:00 AM".
-	const { hourCycle } = new Intl.DateTimeFormat(options.locale, {
+	const { hourCycle } = dateFormat('hour', options.locale, undefined, {
 		hour: 'numeric'
 	}).resolvedOptions();
 	const twentyFour = hourCycle === 'h23' || hourCycle === 'h24';
-	return new Intl.DateTimeFormat(options.locale, {
+	return dateFormat(twentyFour ? 'clock24' : 'clock12', options.locale, options.timeZone, {
 		hour: twentyFour ? '2-digit' : 'numeric',
-		minute: '2-digit',
-		timeZone: options.timeZone
+		minute: '2-digit'
 	}).format(time);
 }
 
 /** The calendar day of `time` in the time zone, as a whole number, so two days can be subtracted. */
 function dayNumber(time: number, timeZone?: string): number {
-	const parts = new Intl.DateTimeFormat('en-US', {
+	const parts = dateFormat('day', 'en-US', timeZone, {
 		year: 'numeric',
 		month: 'numeric',
-		day: 'numeric',
-		timeZone
+		day: 'numeric'
 	}).formatToParts(time);
 	const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
 	return Date.UTC(part('year'), part('month') - 1, part('day')) / 86_400_000;
@@ -88,11 +115,10 @@ function clockWithDay(time: number, now: number, options: FormatOptions): string
 	const days = dayNumber(time, options.timeZone) - dayNumber(now, options.timeZone);
 	if (days <= 0) return clock;
 	if (days === 1) return `${clock} tomorrow`;
-	const date = new Intl.DateTimeFormat(options.locale, {
+	const date = dateFormat('date', options.locale, options.timeZone, {
 		weekday: 'long',
 		day: 'numeric',
-		month: 'long',
-		timeZone: options.timeZone
+		month: 'long'
 	}).format(time);
 	return `${clock} on ${date}`;
 }
