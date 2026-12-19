@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { beamPeriod } from './beam';
 import { splitExtension } from './dom';
-import { problemMessage, receiveStatus, sendStatus } from './messages';
+import { notAddedHint, problemMessage, receiveStatus, sendStatus } from './messages';
 import type { Problem, ReceivePhase, SendPhase } from './view';
 
 const problems: Problem[] = [
 	{ kind: 'cant-connect' },
 	{ kind: 'busy-today', resetsAt: Date.UTC(2026, 11, 20) },
 	{ kind: 'offline' },
+	{ kind: 'server-unreachable' },
+	{ kind: 'not-answering' },
 	{ kind: 'expired' },
 	{ kind: 'link-invalid' },
 	{ kind: 'link-ended' },
@@ -31,17 +33,41 @@ function expectPlain(text: string) {
 
 describe('problem messages', () => {
 	for (const side of ['receive', 'send'] as const) {
-		for (const problem of problems) {
-			it(`say what happened and what to do: ${side} ${JSON.stringify(problem)}`, () => {
-				const message = problemMessage(problem, side, 'screen', Date.UTC(2026, 11, 19, 11), {
-					locale: 'en-GB',
-					timeZone: 'Europe/Zagreb'
+		for (const where of ['screen', 'notice'] as const) {
+			for (const problem of problems) {
+				it(`say what happened and what to do: ${side} ${where} ${JSON.stringify(problem)}`, () => {
+					const message = problemMessage(problem, side, where, Date.UTC(2026, 11, 19, 11), {
+						locale: 'en-GB',
+						timeZone: 'Europe/Zagreb'
+					});
+					expectPlain(message.title);
+					expectPlain(message.body);
 				});
-				expectPlain(message.title);
-				expectPlain(message.body);
-			});
+			}
 		}
 	}
+
+	it('ask the sender to have the recipient keep JustSend open when their page doesn’t answer', () => {
+		const message = problemMessage({ kind: 'not-answering' }, 'send');
+		expect(message.title).toBe('The recipient’s page isn’t answering');
+		expect(message.body).toContain('keep it open');
+	});
+
+	it('say a transfer already on the direct connection carries on while the server is away', () => {
+		expect(problemMessage({ kind: 'server-unreachable' }, 'send', 'notice').body).toContain(
+			'keep going over the direct connection'
+		);
+		expect(problemMessage({ kind: 'server-unreachable' }, 'receive', 'notice').body).toContain(
+			'The link stays open'
+		);
+		expect(problemMessage({ kind: 'server-unreachable' }, 'send').body).toContain('Try again');
+	});
+
+	it('don’t tell the sender the recipient closed the link when they may only have stopped', () => {
+		const message = problemMessage({ kind: 'stopped', by: 'them' }, 'send');
+		expect(message.body).not.toContain('closed');
+		expect(message.body).toContain('stopped the transfer');
+	});
 
 	it('suggest another network when the two can’t connect', () => {
 		expect(problemMessage({ kind: 'cant-connect' }, 'send').body).toContain('phone hotspot');
@@ -110,6 +136,17 @@ describe('status messages', () => {
 		expect(sendStatus('sending', 3).title).toBe('Sending 3 files');
 		expect(receiveStatus('received', 'folder', 'JustSend 2026-12-19 14.05', 2).body).toContain(
 			'JustSend 2026-12-19 14.05'
+		);
+	});
+});
+
+describe('notAddedHint', () => {
+	it('says how many files weren’t added, and why', () => {
+		expect(notAddedHint(1, 1000)).toBe(
+			'1 file wasn’t added: one transfer takes at most 1,000 files.'
+		);
+		expect(notAddedHint(1500, 1000)).toBe(
+			'1,500 files weren’t added: one transfer takes at most 1,000 files.'
 		);
 	});
 });

@@ -44,10 +44,41 @@ export function problemMessage(
 				body: `Today’s free capacity is used up. ${formatRetryAfter(problem.resetsAt, now, options)}.`
 			};
 		case 'offline':
+			if (where === 'notice')
+				return {
+					title: 'You’re offline',
+					body:
+						side === 'receive'
+							? 'Check your internet connection. The link stays open, and JustSend reconnects by itself.'
+							: 'Check your internet connection. JustSend reconnects by itself.'
+				};
 			return {
 				title: 'You’re offline',
 				body: 'Check your internet connection, then try again.'
 			};
+		case 'server-unreachable':
+			if (where === 'notice')
+				return {
+					title: 'Can’t reach the JustSend server right now',
+					body:
+						side === 'receive'
+							? 'Files already on their way keep coming over the direct connection. New senders can connect once it’s back. The link stays open.'
+							: 'Files already on their way keep going over the direct connection. JustSend keeps trying to reach the server.'
+				};
+			return {
+				title: 'Can’t reach the JustSend server',
+				body: 'It may be busy or briefly down. Try again in a minute.'
+			};
+		case 'not-answering':
+			return side === 'send'
+				? {
+						title: 'The recipient’s page isn’t answering',
+						body: 'Their JustSend page may be asleep or closed. Ask them to keep it open on their screen, then try again.'
+					}
+				: {
+						title: 'The sender’s page isn’t answering',
+						body: 'Ask them to keep JustSend open on their screen, then try again.'
+					};
 		case 'expired':
 			return side === 'receive'
 				? {
@@ -93,8 +124,10 @@ export function problemMessage(
 						body: 'Files that were already delivered stay with the recipient. You can send the rest again.'
 					}
 				: {
+						// The same for closing the link and for Clear during a transfer: the sender can't tell
+						// them apart, and Choose files again finds out whether the link still works.
 						title: 'The recipient stopped',
-						body: 'They closed their link before everything arrived. Files that were already delivered stay with them.'
+						body: 'They stopped the transfer before everything arrived. Files that were already delivered stay with them.'
 					};
 		case 'unsupported':
 			return problem.what === 'webrtc'
@@ -158,9 +191,18 @@ export function isConnectionProblem(problem: Problem): boolean {
 	return (
 		problem.kind === 'cant-connect' ||
 		problem.kind === 'offline' ||
+		problem.kind === 'server-unreachable' ||
+		problem.kind === 'not-answering' ||
 		problem.kind === 'failed' ||
 		problem.kind === 'stopped'
 	);
+}
+
+/** The pick screen's hint when a pick went over the most files one transfer takes. */
+export function notAddedHint(count: number, max: number): string {
+	const files =
+		count === 1 ? '1 file wasn’t added' : `${count.toLocaleString('en-US')} files weren’t added`;
+	return `${files}: one transfer takes at most ${max.toLocaleString('en-US')} files.`;
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;

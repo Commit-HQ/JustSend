@@ -39,7 +39,9 @@ export default defineConfig({
 		}
 	],
 	webServer: {
-		command: `npm run build && npm run preview -- --port ${port}`,
+		// A fresh local state for every run: the rate limiter on host connections keeps its counts there, and
+		// two runs in a row from localhost would otherwise share one minute's 20.
+		command: `rm -rf .wrangler/e2e-${port} && npm run build && npm run preview -- --port ${port} --persist-to .wrangler/e2e-${port}`,
 		url: `http://localhost:${port}`,
 		reuseExistingServer: !process.env.CI,
 		timeout: 180_000,

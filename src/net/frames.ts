@@ -43,7 +43,11 @@ export interface JoinedFrame {
 export type ServerFrame =
 	| ClaimedFrame
 	| JoinedFrame
-	| { type: 'peer-joined'; peer: string }
+	/**
+	 * `returning`: the same sender page as the one before, on a new connection (docs/signaling.md). False
+	 * when the Room leaves the field out, which older Rooms always do.
+	 */
+	| { type: 'peer-joined'; peer: string; returning: boolean }
 	| { type: 'peer-left'; peer: string }
 	/** `from` is a peer id on the host's side and `host` on the sender's. */
 	| { type: 'signal'; from: string; data: string }
@@ -98,8 +102,11 @@ export function parseServerFrame(text: string): ServerFrame | null {
 			return { type: 'joined', peerId: f.peerId, iceServers: servers, hostPresent: f.hostPresent };
 		}
 		case 'peer-joined':
+			return isPeerId(f.peer)
+				? { type: 'peer-joined', peer: f.peer, returning: f.returning === true }
+				: null;
 		case 'peer-left':
-			return isPeerId(f.peer) ? { type: f.type, peer: f.peer } : null;
+			return isPeerId(f.peer) ? { type: 'peer-left', peer: f.peer } : null;
 		case 'signal':
 			if (typeof f.data !== 'string' || typeof f.from !== 'string') return null;
 			return { type: 'signal', from: f.from, data: f.data };

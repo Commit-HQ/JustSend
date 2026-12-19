@@ -36,8 +36,13 @@ describe('the pick screen', () => {
 				{ id: 'f1', name: 'two.jpg', size: 3_000, confirmed: 0, state: 'queued' }
 			],
 			totalBytes: 4_000,
-			limitReached: false
+			limitReached: false,
+			notAdded: null
 		});
+	});
+
+	it('says how many files of a pick didn’t fit', () => {
+		expect(pickView(picked, 3)).toMatchObject({ notAdded: { count: 3, max: MAX_FILES } });
 	});
 
 	it('stops adding at the protocol’s limit', () => {
@@ -141,7 +146,8 @@ describe('the send page’s rows', () => {
 			snapshot: snapshot({}),
 			connection: 'open',
 			hostPresent: true,
-			bytesPerSecond: 250
+			bytesPerSecond: 250,
+			notice: null
 		});
 		expect(view.screen === 'transfer' && view.stats).toEqual({
 			totalBytes: 4_000,
@@ -154,9 +160,11 @@ describe('the send page’s rows', () => {
 			snapshot: snapshot({}),
 			connection: 'open',
 			hostPresent: true,
-			bytesPerSecond: 2_500
+			bytesPerSecond: 2_500,
+			notice: { kind: 'offline' }
 		});
 		expect(fast.screen === 'transfer' && fast.stats.secondsLeft).toBe(1);
+		expect(fast.screen === 'transfer' && fast.notice).toEqual({ kind: 'offline' });
 	});
 });
 
@@ -223,7 +231,8 @@ describe('the send page from a real transfer', () => {
 			snapshot: sender.snapshot(),
 			connection: 'open',
 			hostPresent: true,
-			bytesPerSecond: null
+			bytesPerSecond: null,
+			notice: null
 		});
 		expect(view.screen === 'transfer' && view.phase).toBe('delivered');
 		expect(view.screen === 'transfer' && view.files.every((row) => row.state === 'done')).toBe(

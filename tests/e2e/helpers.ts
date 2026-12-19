@@ -94,6 +94,39 @@ export async function exposePeers(context: BrowserContext): Promise<void> {
 	});
 }
 
+/** Lets the test reach every WebSocket the page opens, as `window.__sockets`. */
+export async function exposeSockets(context: BrowserContext): Promise<void> {
+	await context.addInitScript(() => {
+		const Original = window.WebSocket;
+		const sockets: WebSocket[] = [];
+		(window as unknown as { __sockets: WebSocket[] }).__sockets = sockets;
+		window.WebSocket = class extends Original {
+			constructor(url: string | URL, protocols?: string | string[]) {
+				super(url, protocols);
+				sockets.push(this);
+			}
+		};
+	});
+}
+
+/** How many RTCPeerConnections the page has made (see exposePeers). */
+export function peerCount(page: Page): Promise<number> {
+	return page.evaluate(() => (window as unknown as { __peers: unknown[] }).__peers.length);
+}
+
+/** How many WebSockets the page has opened (see exposeSockets). */
+export function socketCount(page: Page): Promise<number> {
+	return page.evaluate(() => (window as unknown as { __sockets: unknown[] }).__sockets.length);
+}
+
+/** Closes the page's newest WebSocket, as a network change does: the page reconnects by itself. */
+export async function closeNewestSocket(page: Page): Promise<void> {
+	await page.evaluate(() => {
+		const sockets = (window as unknown as { __sockets: WebSocket[] }).__sockets;
+		sockets[sockets.length - 1]!.close();
+	});
+}
+
 /**
  * New RTCPeerConnections in the page use relay candidates only while `window.__relayOnly` is true. With no
  * TURN server there are none, so no new connection can be made: a network that blocks every direct path.

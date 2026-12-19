@@ -8,8 +8,11 @@ export const LIMITS = {
 	frameBytes: 65_536,
 	/** Characters in a `signal`'s `data`. */
 	dataChars: 60_000,
+	/**
+	 * Per socket, in a fixed window from the first frame of each minute. There is no total: a browser can
+	 * always open a new socket with a fresh count, so a lifetime cap would only cut off long, honest rooms.
+	 */
 	framesPerMinute: 120,
-	framesTotal: 2_000,
 	/** From connecting to the first frame (`claim` or `join`). */
 	firstFrameMs: 10_000,
 	/** How long a room waits for a host whose socket dropped without `close`. */
@@ -165,18 +168,16 @@ export interface FrameCount {
 	/** Start of the current one-minute window, ms since epoch. */
 	windowStart: number;
 	inWindow: number;
-	total: number;
 }
 
-/** Counts one more frame. Returns the new count, or null if it breaks a limit. */
+/** Counts one more frame. Returns the new count, or null if it breaks the limit. */
 export function countFrame(count: FrameCount, now: number): FrameCount | null {
 	const fresh = now - count.windowStart >= 60_000;
 	const next: FrameCount = {
 		windowStart: fresh ? now : count.windowStart,
-		inWindow: fresh ? 1 : count.inWindow + 1,
-		total: count.total + 1
+		inWindow: fresh ? 1 : count.inWindow + 1
 	};
-	if (next.inWindow > LIMITS.framesPerMinute || next.total > LIMITS.framesTotal) return null;
+	if (next.inWindow > LIMITS.framesPerMinute) return null;
 	return next;
 }
 
@@ -196,19 +197,17 @@ export function graceEndsAt(row: RoomRow): number | null {
 }
 
 /**
- * When the Room's alarm should ring, given the alarm already set (or null). Only deadlines that need a
- * message sent at that moment use the alarm; the rest are enforced at the next event (docs/signaling.md,
- * "Deadlines"), so that most rooms set the alarm once in their life:
+ * When the Room's alarm should ring (docs/signaling.md, "Deadlines"):
  *
- * - The room's hard end always needs it, to close idle sockets and delete the row.
- * - The host's grace period needs it only while a sender waits to be told `host-gone`. Without a sender
- *   either alarm is right, so whichever is already set stays, rather than spending a write to move it.
+ * - The room's hard end, to close idle sockets and delete the row.
+ * - The end of the host's grace period while the host is away, whether or not a sender waits: a waiting
+ *   sender must be told `host-gone`, and with nobody there the row (the host's token hash and times) must
+ *   still go when the link ends, not linger until the hard end. It costs one write when the host leaves
+ *   and one when it comes back.
  */
-export function nextAlarm(row: RoomRow, current: number | null, senderPresent: boolean): number {
+export function nextAlarm(row: RoomRow): number {
 	const grace = graceEndsAt(row);
-	if (grace === null || grace >= row.expiresAt) return row.expiresAt;
-	if (senderPresent) return grace;
-	return current === grace ? grace : row.expiresAt;
+	return grace === null || grace >= row.expiresAt ? row.expiresAt : grace;
 }
 
 // --- Small helpers ----------------------------------------------------------------------------------

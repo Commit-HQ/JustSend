@@ -107,21 +107,22 @@ describe('frame sizes', () => {
 });
 
 describe('frame counting', () => {
-	const start = { windowStart: 0, inWindow: 0, total: 0 };
+	const start = { windowStart: 0, inWindow: 0 };
 
 	it('allows 120 frames a minute and refuses the 121st', () => {
 		let count = start;
 		for (let i = 0; i < LIMITS.framesPerMinute; i++) count = countFrame(count, 1_000)!;
 		expect(count.inWindow).toBe(120);
 		expect(countFrame(count, 59_999)).toBeNull();
-		expect(countFrame(count, 60_000)).toEqual({ windowStart: 60_000, inWindow: 1, total: 121 });
+		expect(countFrame(count, 60_000)).toEqual({ windowStart: 60_000, inWindow: 1 });
 	});
 
-	it('allows 2,000 frames in all', () => {
-		let count = { windowStart: 0, inWindow: 0, total: LIMITS.framesTotal - 1 };
-		count = countFrame(count, 0)!;
-		expect(count.total).toBe(2_000);
-		expect(countFrame(count, 120_000)).toBeNull();
+	it('has no lifetime cap: a long-lived socket starts every minute afresh', () => {
+		let count = start;
+		for (let minute = 0; minute < 30; minute++) {
+			for (let i = 0; i < LIMITS.framesPerMinute; i++) count = countFrame(count, minute * 60_000)!;
+		}
+		expect(count).toEqual({ windowStart: 29 * 60_000, inWindow: 120 });
 	});
 });
 
@@ -136,23 +137,16 @@ describe("the Room's alarm", () => {
 	const grace = 1_000 + LIMITS.hostGraceMs;
 
 	it('rings at the hard end while the host is here', () => {
-		expect(nextAlarm(row, null, false)).toBe(row.expiresAt);
-		expect(nextAlarm(row, grace, true)).toBe(row.expiresAt);
+		expect(nextAlarm(row)).toBe(row.expiresAt);
 	});
 
-	it('rings at the end of the grace period while a sender waits for the host', () => {
-		expect(nextAlarm(away, row.expiresAt, true)).toBe(grace);
-	});
-
-	it('stays where it is when the host is away and nobody waits', () => {
-		expect(nextAlarm(away, row.expiresAt, false)).toBe(row.expiresAt);
-		expect(nextAlarm(away, grace, false)).toBe(grace);
-		expect(nextAlarm(away, null, false)).toBe(row.expiresAt);
+	it('rings at the end of the grace period while the host is away, sender or not', () => {
+		expect(nextAlarm(away)).toBe(grace);
 	});
 
 	it('never rings after the hard end', () => {
 		const late: RoomRow = { ...row, hostAwaySince: row.expiresAt - 1 };
-		expect(nextAlarm(late, null, true)).toBe(row.expiresAt);
+		expect(nextAlarm(late)).toBe(row.expiresAt);
 	});
 });
 

@@ -34,7 +34,17 @@ describe('the Room’s frames', () => {
 	it('parse the comings and goings, signals and errors', () => {
 		expect(parse({ type: 'peer-joined', peer: 'k3J9xQ2a' })).toEqual({
 			type: 'peer-joined',
-			peer: 'k3J9xQ2a'
+			peer: 'k3J9xQ2a',
+			returning: false
+		});
+		expect(parse({ type: 'peer-joined', peer: 'k3J9xQ2a', returning: true })).toEqual({
+			type: 'peer-joined',
+			peer: 'k3J9xQ2a',
+			returning: true
+		});
+		// Only a literal true counts.
+		expect(parse({ type: 'peer-joined', peer: 'k3J9xQ2a', returning: 'yes' })).toMatchObject({
+			returning: false
 		});
 		expect(parse({ type: 'peer-left', peer: 'k3J9xQ2a' })?.type).toBe('peer-left');
 		expect(parse({ type: 'signal', from: 'host', data: 'AQE' })).toEqual({

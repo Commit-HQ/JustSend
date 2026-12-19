@@ -183,11 +183,58 @@ describe('a sender', () => {
 		expect(await first.client.closeCode()).toBe(4001);
 		expect(second.joined.peerId).not.toBe(first.joined.peerId);
 		expect(await host.client.next()).toEqual({ type: 'peer-left', peer: first.joined.peerId });
-		expect(await host.client.next()).toEqual({ type: 'peer-joined', peer: second.joined.peerId });
+		expect(await host.client.next()).toEqual({
+			type: 'peer-joined',
+			peer: second.joined.peerId,
+			returning: true
+		});
 		expect(await host.client.drain()).toEqual([]);
 		// The new connection is the sender now.
 		host.client.send({ type: 'signal', to: second.joined.peerId, data: 'offer' });
 		expect(await second.client.next()).toEqual({ type: 'signal', from: 'host', data: 'offer' });
+	});
+
+	it('that comes back after leaving is announced as returning; another sender is not', async () => {
+		const roomId = randomRoomId();
+		const token = randomToken();
+		const host = await Client.host(roomId);
+		const first = await Client.sender(roomId, token);
+		expect(await host.client.next()).toEqual({ type: 'peer-joined', peer: first.joined.peerId });
+		first.client.close();
+		expect(await host.client.next()).toEqual({ type: 'peer-left', peer: first.joined.peerId });
+		const again = await Client.sender(roomId, token);
+		expect(await host.client.next()).toEqual({
+			type: 'peer-joined',
+			peer: again.joined.peerId,
+			returning: true
+		});
+		again.client.close();
+		await host.client.next(); // peer-left
+		const other = await Client.sender(roomId);
+		expect(await host.client.next()).toEqual({ type: 'peer-joined', peer: other.joined.peerId });
+		other.client.close();
+		await host.client.next(); // peer-left
+		// The first sender, after someone else: not the sender before it, so not returning.
+		const late = await Client.sender(roomId, token);
+		expect(await host.client.next()).toEqual({ type: 'peer-joined', peer: late.joined.peerId });
+	});
+
+	it('is still known as returning after the host reclaims the room', async () => {
+		const roomId = randomRoomId();
+		const hostToken = randomToken();
+		const token = randomToken();
+		const host = await Client.host(roomId, hostToken);
+		const first = await Client.sender(roomId, token);
+		await host.client.next(); // peer-joined
+		const reclaimed = await Client.host(roomId, hostToken);
+		expect(await host.client.closeCode()).toBe(4001);
+		first.client.close();
+		expect(await reclaimed.client.next()).toEqual({ type: 'peer-left', peer: first.joined.peerId });
+		const again = await Client.sender(roomId, token);
+		expect(await reclaimed.client.next()).toMatchObject({
+			peer: again.joined.peerId,
+			returning: true
+		});
 	});
 
 	it('that leaves is announced to the host', async () => {
@@ -323,23 +370,22 @@ describe('limits', () => {
 		await expectError(host.client, 'rate-limited');
 	});
 
-	it('allow 2,000 frames in all', async () => {
+	it('have no lifetime cap: a full minute long ago doesn’t count', async () => {
 		const roomId = randomRoomId();
 		const { client } = await Client.host(roomId);
-		// Pretend 1,999 frames came earlier, spread over time.
+		// Pretend a full minute's worth came long ago, as on a socket open for hours.
 		await runInDurableObject(roomStub(roomId), (_, state) => {
 			for (const ws of state.getWebSockets()) {
 				const att = ws.deserializeAttachment() as { count: object };
 				ws.serializeAttachment({
 					...att,
-					count: { windowStart: 0, inWindow: 0, total: LIMITS.framesTotal - 1 }
+					count: { windowStart: 0, inWindow: LIMITS.framesPerMinute }
 				});
 			}
 		});
-		client.send({ type: 'signal', to: 'AAAAAAAA', data: '2,000th' });
+		client.send({ type: 'signal', to: 'AAAAAAAA', data: 'hours later' });
 		expect(await client.drain()).toEqual([]);
-		client.send({ type: 'signal', to: 'AAAAAAAA', data: '2,001st' });
-		await expectError(client, 'rate-limited');
+		expect(client.ws.readyState).toBe(WebSocket.OPEN);
 	});
 
 	it('answer ping with pong without counting it as a frame', async () => {
@@ -349,7 +395,7 @@ describe('limits', () => {
 		expect(await client.next()).toBe('pong');
 		const total = await runInDurableObject(roomStub(roomId), (_, state) => {
 			const [ws] = state.getWebSockets();
-			return (ws?.deserializeAttachment() as { count: { total: number } }).count.total;
+			return (ws?.deserializeAttachment() as { count: { inWindow: number } }).count.inWindow;
 		});
 		expect(total).toBe(1);
 	});
@@ -391,12 +437,24 @@ describe('alarms', () => {
 		expect((await row(roomId))?.hostAwaySince).toBeNull();
 	});
 
-	it("aren't moved for a host away with nobody waiting; the grace period ends at the next event", async () => {
+	it('delete the row when an away host misses its grace period, even with nobody waiting', async () => {
 		const roomId = randomRoomId();
 		const host = await Client.host(roomId);
 		host.client.close();
 		await vi.waitFor(async () => expect((await row(roomId))?.hostAwaySince).not.toBeNull());
-		expect(await alarm(roomId)).toBe(host.claimed.expiresAt);
+		const away = await row(roomId);
+		// The host's token hash and times go when the link ends, not at the room's hard end.
+		expect(await alarm(roomId)).toBe(away!.hostAwaySince! + LIMITS.hostGraceMs);
+		await age(roomId, LIMITS.hostGraceMs);
+		expect(await runDurableObjectAlarm(roomStub(roomId))).toBe(true);
+		expect(await storageIsEmpty(roomId)).toBe(true);
+	});
+
+	it('end the grace period at the next event too, if that comes before the alarm', async () => {
+		const roomId = randomRoomId();
+		const host = await Client.host(roomId);
+		host.client.close();
+		await vi.waitFor(async () => expect((await row(roomId))?.hostAwaySince).not.toBeNull());
 		await age(roomId, LIMITS.hostGraceMs);
 		const sender = await Client.open(roomId, 'sender');
 		sender.send({ type: 'join', token: randomToken() });

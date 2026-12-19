@@ -40,6 +40,12 @@ interface Attachment {
 	tokenHash: string | null;
 	/** Whether this sender connection has sent its one `report`. */
 	reported: boolean;
+	/**
+	 * A host's: the token hash of the last sender that joined while this socket held the room, so a sender
+	 * coming back on a new connection can be told apart from a new one (`returning` in `peer-joined`).
+	 * Kept only in the attachment, which goes with the socket; never in storage.
+	 */
+	lastSender?: string | null;
 }
 
 interface Socket {
@@ -91,7 +97,7 @@ export class Room extends DurableObject<Env> {
 			role,
 			state: 'pending',
 			connectedAt: now,
-			count: { windowStart: now, inWindow: 0, total: 0 },
+			count: { windowStart: now, inWindow: 0 },
 			peer: null,
 			tokenHash: null,
 			reported: false
@@ -142,7 +148,7 @@ export class Room extends DurableObject<Env> {
 		await this.onGone(ws);
 	}
 
-	/** The room's hard end, or the host's grace period while a sender waits (protocol.ts, nextAlarm). */
+	/** The room's hard end, or the end of an away host's grace period (protocol.ts, nextAlarm). */
 	override async alarm(): Promise<void> {
 		const now = Date.now();
 		this.closeLate(now);
@@ -193,12 +199,17 @@ export class Room extends DurableObject<Env> {
 				expiresAt: now + LIMITS.roomLifetimeMs,
 				hostAwaySince: null
 			};
+			// The alarm before the row: if storage refuses the second write, an alarm with no row rings once
+			// and finds nothing, where a row with no alarm would stay until someone happened to connect.
+			await this.syncAlarm(row);
 			this.ctx.storage.kv.put(ROW, row);
 		} else if (row.tokenHash !== hash) {
 			return this.fail(socket, 'room-taken', 'the room belongs to another host');
 		} else {
 			reclaim = true;
 			const older = this.active('host').filter((other) => other.ws !== socket.ws);
+			// The socket being replaced knew who sent last; the new one carries that on.
+			socket.att.lastSender = older.find((other) => other.att.lastSender)?.att.lastSender ?? null;
 			for (const other of older)
 				this.close(other, CLOSE.replaced, 'replaced by a newer connection');
 			if (row.hostAwaySince !== null) {
@@ -264,6 +275,9 @@ export class Room extends DurableObject<Env> {
 			this.close(current, CLOSE.replaced, 'replaced by a newer connection');
 			if (host) send(host.ws, { type: 'peer-left', peer: current.att.peer });
 		}
+		// The same page as the sender before it, whether that one's socket is still here (a takeover) or
+		// already gone (a reconnection after a clean close). Its direct connection may well still be open.
+		const returning = (current?.att.tokenHash ?? host?.att.lastSender) === hash;
 		const peer = newPeerId();
 		socket.att = { ...socket.att, state: 'active', peer, tokenHash: hash };
 		save(socket);
@@ -273,8 +287,13 @@ export class Room extends DurableObject<Env> {
 			iceServers: iceServers(this.env.ICE_SERVERS),
 			hostPresent: host !== undefined
 		});
-		if (host) send(host.ws, { type: 'peer-joined', peer });
-		await this.syncAlarm(row);
+		if (host) {
+			host.att.lastSender = hash;
+			save(host);
+			// `returning` only when true, so the frame is unchanged for every other join.
+			send(host.ws, { type: 'peer-joined', peer, ...(returning ? { returning: true } : {}) });
+		}
+		// The alarm needs no change: a sender's coming doesn't move any deadline (see nextAlarm).
 	}
 
 	// --- Comings and goings -------------------------------------------------------------------------
@@ -286,7 +305,7 @@ export class Room extends DurableObject<Env> {
 		if (att.role === 'sender') {
 			const host = this.host(ws);
 			if (host) send(host.ws, { type: 'peer-left', peer: att.peer });
-			// The alarm stays as it is: see nextAlarm.
+			// Nor does its going.
 			return;
 		}
 		// A host socket that was already replaced closes without the host having left.
@@ -294,10 +313,12 @@ export class Room extends DurableObject<Env> {
 		const row = this.ctx.storage.kv.get<RoomRow>(ROW);
 		if (!row) return;
 		const away: RoomRow = { ...row, hostAwaySince: row.hostAwaySince ?? Date.now() };
-		this.ctx.storage.kv.put(ROW, away);
 		const sender = this.sender(ws);
 		if (sender) send(sender.ws, { type: 'host-left' });
-		await this.syncAlarm(away, ws);
+		// Both writes can fail on a day the rows written are used up. Either way an alarm stays set (the
+		// hard end, if moving it failed), so the row is never left without one.
+		this.ctx.storage.kv.put(ROW, away);
+		await this.syncAlarm(away);
 	}
 
 	/**
@@ -330,14 +351,16 @@ export class Room extends DurableObject<Env> {
 			if (error) send(socket.ws, { type: 'error', code: error, message: 'the room has ended' });
 			this.close(socket, code, error ?? 'the host closed the room');
 		}
-		await this.ctx.storage.deleteAlarm();
+		// The row first: if deleting it fails, the alarm is still there to try again. The other way round,
+		// a failure would leave a row with no alarm to ever delete it.
 		await this.ctx.storage.deleteAll();
+		await this.ctx.storage.deleteAlarm();
 	}
 
-	/** Points the one alarm at the next deadline that needs it, writing only if that moved. */
-	private async syncAlarm(row: RoomRow, except?: WebSocket): Promise<void> {
+	/** Points the one alarm at the next deadline, writing only if that moved. */
+	private async syncAlarm(row: RoomRow): Promise<void> {
 		const current = await this.ctx.storage.getAlarm();
-		const next = nextAlarm(row, current, this.sender(except) !== undefined);
+		const next = nextAlarm(row);
 		if (current !== next) await this.ctx.storage.setAlarm(next);
 	}
 

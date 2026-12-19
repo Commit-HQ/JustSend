@@ -17,6 +17,20 @@ import type { Health } from './health';
 /** Browsers send `ping` this often; the runtime answers `pong` without waking the Room. */
 export const PING_INTERVAL_MS = 50_000;
 
+/**
+ * Once in the room, how long to wait between tries while /api/health says busy: the day's quota comes back
+ * at midnight UTC, and each try costs requests from it.
+ */
+export const BUSY_RETRY_MS = 60_000;
+
+/** The Room's limit of frames per socket per minute (docs/signaling.md#limits). */
+export const ROOM_FRAMES_PER_MINUTE = 120;
+
+const MINUTE_MS = 60_000;
+
+/** A `rate-limited` more than this long after the last one starts the backoff afresh. */
+const RATE_LIMIT_MEMORY_MS = 10 * MINUTE_MS;
+
 /** Close codes after which the browser must not reconnect by itself. */
 const FINAL_CLOSE_MIN = 4000;
 const FINAL_CLOSE_MAX = 4004;
@@ -60,7 +74,7 @@ export type SignalingEvent =
 	| { type: 'ready'; frame: ClaimedFrame | JoinedFrame; again: boolean }
 	/** Any other frame. */
 	| { type: 'frame'; frame: Exclude<ServerFrame, ClaimedFrame | JoinedFrame | { type: 'error' }> }
-	/** The socket dropped after it was ready; the client is reconnecting. */
+	/** The socket dropped after it was ready (or the Room rate-limited it); the client is reconnecting. */
 	| { type: 'down' }
 	/** A try to (re)connect failed before the Room answered; the client will try again. */
 	| { type: 'retrying'; health: Health }
@@ -83,6 +97,8 @@ export interface SignalingOptions {
 	 * service is up, before giving up with `failed`.
 	 */
 	firstAttempts?: number;
+	/** The wait between tries while busy, once in the room. */
+	busyRetryMs?: number;
 }
 
 export class SignalingClient {
@@ -98,6 +114,11 @@ export class SignalingClient {
 	/** Failed tries in a row, for the backoff. */
 	#failures = 0;
 	#lastHeard = 0;
+	/** When each frame went out on the current socket in the last minute, oldest first. */
+	#sentAt: number[] = [];
+	/** `rate-limited` errors in a row, for their own backoff, and when the last one came. */
+	#rateLimits = 0;
+	#lastRateLimit = -Infinity;
 	#pingTimer: unknown = null;
 	#retryTimer: unknown = null;
 	#done = false;
@@ -130,10 +151,25 @@ export class SignalingClient {
 		if (!this.ready || !socket || socket.readyState !== OPEN) return false;
 		try {
 			socket.send(JSON.stringify(frame));
+			this.#sentAt.push(this.#clock.now());
 			return true;
 		} catch {
 			return false;
 		}
+	}
+
+	/**
+	 * How long until `frames` more frames can go out on this socket while keeping to `limit` in any minute,
+	 * 0 if at once. The Room counts in fixed windows, which never hold more than a sliding minute does, so
+	 * this errs on the safe side.
+	 */
+	waitToSend(frames: number, limit: number): number {
+		const now = this.#clock.now();
+		this.#forgetOld(now);
+		const over = this.#sentAt.length + frames - limit;
+		if (over <= 0) return 0;
+		const oldest = this.#sentAt[over - 1];
+		return oldest === undefined ? MINUTE_MS : oldest + MINUTE_MS - now;
 	}
 
 	/**
@@ -160,12 +196,15 @@ export class SignalingClient {
 		const socket = this.#options.createSocket(this.#options.url);
 		this.#socket = socket;
 		this.#ready = false;
+		// The Room counts frames per socket, so a new one starts at zero.
+		this.#sentAt = [];
 		socket.addEventListener('open', () => {
 			if (this.#socket !== socket) return;
 			this.#lastHeard = this.#clock.now();
 			const first = this.#options.role === 'host' ? 'claim' : 'join';
 			try {
 				socket.send(JSON.stringify({ type: first, token: this.#options.token }));
+				this.#sentAt.push(this.#clock.now());
 			} catch {
 				// Closed already: its close event decides what happens.
 			}
@@ -184,8 +223,10 @@ export class SignalingClient {
 				this.#failures = 0;
 				this.#emit({ type: 'ready', frame, again });
 			} else if (frame.type === 'error') {
-				// Every error code is fatal, and the Room closes the socket right after it.
-				this.#end({ kind: 'error', code: frame.code });
+				// The Room closes the socket right after any error. Only `rate-limited` leaves the room as it
+				// was: it is about this socket's frames, so a new socket carries on where it left off.
+				if (frame.code === 'rate-limited') this.#rateLimited();
+				else this.#end({ kind: 'error', code: frame.code });
 			} else {
 				this.#emit({ type: 'frame', frame });
 			}
@@ -209,34 +250,58 @@ export class SignalingClient {
 		if (wasReady) {
 			// Usually 1006 or 1001: a network change or sleep. Straight back, with the same token.
 			this.#emit({ type: 'down' });
-			this.#scheduleOpen(this.#failures++);
+			this.#scheduleOpen(this.#options.retryDelay(this.#failures++));
 			return;
 		}
 		void this.#failedBeforeReady();
 	}
 
+	/** The Room refused this socket's next frame. A pause, then a new socket with the same token. */
+	#rateLimited(): void {
+		const wasReady = this.#ready;
+		this.#retire();
+		const now = this.#clock.now();
+		if (now - this.#lastRateLimit > RATE_LIMIT_MEMORY_MS) this.#rateLimits = 0;
+		this.#lastRateLimit = now;
+		// Its own count, which a successful reconnection doesn't reset: a page that keeps sending too much
+		// backs off further each time instead of reconnecting every second.
+		const delay = this.#options.retryDelay(this.#rateLimits++);
+		if (wasReady) this.#emit({ type: 'down' });
+		this.#scheduleOpen(delay);
+	}
+
 	async #failedBeforeReady(): Promise<void> {
 		const health = await this.#options.checkHealth();
 		if (this.#done || this.#socket) return;
-		if (health === 'busy') return this.#end({ kind: 'unavailable', health: 'busy' });
 		const attempt = this.#failures++;
 		if (!this.#everReady) {
+			if (health === 'busy') return this.#end({ kind: 'unavailable', health: 'busy' });
 			if (health === 'offline') return this.#end({ kind: 'unavailable', health: 'offline' });
 			if (attempt >= (this.#options.firstAttempts ?? 4)) {
 				return this.#end({ kind: 'unavailable', health: 'failed' });
 			}
 		}
-		// A reconnection keeps trying for as long as the page is open: the app decides when to give up.
+		// A reconnection keeps trying for as long as the page is open, even on a busy day: a direct
+		// connection may still be carrying files, and the app decides when to give up.
 		this.#emit({ type: 'retrying', health });
-		this.#scheduleOpen(attempt);
+		const delay = this.#options.retryDelay(attempt);
+		this.#scheduleOpen(
+			health === 'busy' ? Math.max(delay, this.#options.busyRetryMs ?? BUSY_RETRY_MS) : delay
+		);
 	}
 
-	#scheduleOpen(attempt: number): void {
+	#scheduleOpen(delay: number): void {
 		this.#clearRetry();
 		this.#retryTimer = this.#clock.setTimeout(() => {
 			this.#retryTimer = null;
 			if (!this.#done && !this.#socket) this.#open();
-		}, this.#options.retryDelay(attempt));
+		}, delay);
+	}
+
+	#forgetOld(now: number): void {
+		let stale = 0;
+		while (stale < this.#sentAt.length && this.#sentAt[stale]! <= now - MINUTE_MS) stale++;
+		if (stale > 0) this.#sentAt.splice(0, stale);
 	}
 
 	#schedulePing(socket: SocketLike): void {

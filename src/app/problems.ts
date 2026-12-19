@@ -23,8 +23,11 @@ export function senderProblemForEnd(end: SignalingEnd, now: number = Date.now())
 				case 'expired':
 					return { kind: 'expired' };
 				case 'capacity':
-				case 'rate-limited':
 					return busyToday(now);
+				case 'rate-limited':
+					// The client reconnects after one by itself, so this is only a fallback: not "busy today",
+					// which would send the person away until tomorrow for a pause of seconds.
+					return { kind: 'server-unreachable' };
 				default:
 					return { kind: 'failed', detail: `room error: ${end.code}` };
 			}
@@ -53,6 +56,8 @@ export function hostProblemForEnd(end: SignalingEnd, now: number = Date.now()): 
 					return { kind: 'expired' };
 				case 'capacity':
 					return busyToday(now);
+				case 'rate-limited':
+					return { kind: 'server-unreachable' };
 				default:
 					// host-gone, room-taken, and the codes a host shouldn't get at all.
 					return { kind: 'failed', detail: `room error: ${end.code}` };
@@ -107,6 +112,8 @@ export function senderCanRetry(problem: Problem): boolean {
 		case 'cant-connect':
 		case 'busy-today':
 		case 'offline':
+		case 'server-unreachable':
+		case 'not-answering':
 		case 'link-busy':
 		case 'storage-full':
 		case 'permission-lost':
@@ -123,6 +130,7 @@ export function isConnectionNotice(problem: Problem | null): boolean {
 		problem !== null &&
 		(problem.kind === 'cant-connect' ||
 			problem.kind === 'offline' ||
+			problem.kind === 'server-unreachable' ||
 			(problem.kind === 'failed' && problem.detail === CONNECTION_LOST))
 	);
 }

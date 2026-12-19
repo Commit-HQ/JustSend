@@ -39,6 +39,8 @@ const PROBLEMS: Record<string, Problem> = {
 	'cant-connect': { kind: 'cant-connect' },
 	'busy-today': { kind: 'busy-today', resetsAt: nextUtcMidnight() },
 	offline: { kind: 'offline' },
+	'server-unreachable': { kind: 'server-unreachable' },
+	'not-answering': { kind: 'not-answering' },
 	expired: { kind: 'expired' },
 	'link-invalid': { kind: 'link-invalid' },
 	'link-ended': { kind: 'link-ended' },
@@ -153,6 +155,19 @@ const RECEIVE: MockState<ReceiveView>[] = [
 		view: (t) => session('waiting', 'folder', t, { notice: problem('permission-lost') })
 	},
 	{
+		id: 'notice-offline',
+		group: 'Session',
+		label: 'Offline, link open',
+		view: (t) => session('waiting', 'folder', t, { notice: problem('offline') })
+	},
+	{
+		id: 'notice-server',
+		group: 'Session',
+		label: 'Receiving, server unreachable',
+		animated: true,
+		view: (t) => session('receiving', 'folder', t, { notice: problem('server-unreachable') })
+	},
+	{
 		id: 'notice-lost',
 		group: 'Session',
 		label: 'Connection lost, gave up',
@@ -210,6 +225,7 @@ const RECEIVE: MockState<ReceiveView>[] = [
 		'cant-connect',
 		'busy-today',
 		'offline',
+		'server-unreachable',
 		'expired',
 		'stopped-you',
 		'stopped-them',
@@ -238,7 +254,7 @@ const SEND: MockState<SendView>[] = [
 		id: 'pick',
 		group: 'Pick',
 		label: 'Nothing picked',
-		view: () => ({ screen: 'pick', files: [], totalBytes: 0, limitReached: false })
+		view: () => ({ screen: 'pick', files: [], totalBytes: 0, limitReached: false, notAdded: null })
 	},
 	{
 		id: 'pick-files',
@@ -248,7 +264,8 @@ const SEND: MockState<SendView>[] = [
 			screen: 'pick',
 			files: queued(),
 			totalBytes: total(HOSTILE_FILES),
-			limitReached: false
+			limitReached: false,
+			notAdded: null
 		})
 	},
 	{
@@ -259,7 +276,8 @@ const SEND: MockState<SendView>[] = [
 			screen: 'pick',
 			files: queued(HOSTILE_FILES.slice(0, 1)),
 			totalBytes: HOSTILE_FILES[0]?.size ?? 0,
-			limitReached: false
+			limitReached: false,
+			notAdded: null
 		})
 	},
 	{
@@ -270,7 +288,20 @@ const SEND: MockState<SendView>[] = [
 			screen: 'pick',
 			files: queued(),
 			totalBytes: total(HOSTILE_FILES),
-			limitReached: true
+			limitReached: true,
+			notAdded: null
+		})
+	},
+	{
+		id: 'pick-not-added',
+		group: 'Pick',
+		label: 'Limit reached, some not added',
+		view: () => ({
+			screen: 'pick',
+			files: queued(),
+			totalBytes: total(HOSTILE_FILES),
+			limitReached: true,
+			notAdded: { count: 12, max: 1000 }
 		})
 	},
 	...(['connecting', 'waiting-for-recipient', 'sending', 'reconnecting', 'delivered'] as const).map(
@@ -293,15 +324,47 @@ const SEND: MockState<SendView>[] = [
 					stats:
 						phase === 'connecting' || phase === 'waiting-for-recipient'
 							? { ...moving.stats, confirmedBytes: 0, bytesPerSecond: null, secondsLeft: null }
-							: moving.stats
+							: moving.stats,
+					notice: null
 				};
 			}
 		})
 	),
+	{
+		id: 'connecting-offline',
+		group: 'Transfer',
+		label: 'connecting, offline',
+		view: () => ({
+			screen: 'transfer',
+			phase: 'connecting',
+			files: queued(),
+			stats: {
+				totalBytes: total(HOSTILE_FILES),
+				confirmedBytes: 0,
+				bytesPerSecond: null,
+				secondsLeft: null
+			},
+			notice: problem('offline')
+		})
+	},
+	{
+		id: 'sending-server',
+		group: 'Transfer',
+		label: 'sending, server unreachable',
+		animated: true,
+		view: (t) => ({
+			screen: 'transfer',
+			phase: 'sending',
+			...transfer(HOSTILE_FILES, t),
+			notice: problem('server-unreachable')
+		})
+	},
 	...[
 		'cant-connect',
 		'busy-today',
 		'offline',
+		'server-unreachable',
+		'not-answering',
 		'expired',
 		'link-invalid',
 		'link-ended',
@@ -464,7 +527,8 @@ export function mockSend(ui: Mounted<SendView>, actions: SendActions): void {
 			screen: 'pick',
 			files: queued(picked),
 			totalBytes: total(picked),
-			limitReached: picked.length >= 50
+			limitReached: picked.length >= 50,
+			notAdded: null
 		});
 	Object.assign(actions, {
 		addFiles(files: File[]) {
