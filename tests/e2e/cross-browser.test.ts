@@ -35,6 +35,17 @@ function needs(engine: BrowserType): void {
 	);
 }
 
+/**
+ * Skips the test when this build of the engine has no WebRTC. Playwright's WebKit is built per platform,
+ * and its Linux build (the one CI runs) may lack it; the page would then rightly say it can't connect.
+ */
+async function needsWebRTC(context: BrowserContext): Promise<void> {
+	const probe = await context.newPage();
+	const has = await probe.evaluate(() => typeof RTCPeerConnection === 'function');
+	await probe.close();
+	test.skip(!has, 'this build of the engine has no WebRTC');
+}
+
 async function deliver(host: BrowserContext, sender: BrowserContext, bigBytes: number) {
 	const hostPage = await host.newPage();
 	const senderPage = await sender.newPage();
@@ -83,9 +94,11 @@ test('Chromium sends to Firefox, into browser storage, saved from there', async 
 test('WebKit sends to Chromium, into the picked folder', async ({ browser, playwright }) => {
 	needs(playwright.webkit);
 	const webkit = await playwright.webkit.launch();
+	const sender = await webkit.newContext();
+	await needsWebRTC(sender);
 	const { hostPage, files, complaints } = await deliver(
 		await folderHost(browser),
-		await webkit.newContext(),
+		sender,
 		8 * 1024 * 1024
 	);
 	expect(await folderHashes(hostPage)).toEqual(expectedHashes(files));
@@ -104,6 +117,7 @@ test('Chromium sends to WebKit, into browser storage, saved from there', async (
 	const host = await playwright.webkit.launchPersistentContext(testInfo.outputPath('webkit'), {
 		baseURL
 	});
+	await needsWebRTC(host);
 	const { hostPage, files, complaints } = await deliver(
 		host,
 		await browser.newContext(),
