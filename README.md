@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="https://justsend.hlozancic.top">Try it</a> ·
   <a href="docs/hosting.md">Host it</a> ·
   <a href="docs/decisions.md">Why it works this way</a> ·
   <a href="#contributing">Contribute</a>

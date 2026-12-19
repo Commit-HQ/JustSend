@@ -12,12 +12,12 @@ Host JustSend in a Cloudflare account of its own, on the Free plan, with no paym
 
 ### The account ID pins every deploy
 
-`wrangler.jsonc` names the account in `account_id`. Without one, `wrangler deploy` would use whichever account the machine happens to be logged in to: a work account on Workers Paid, say, where usage is billed with no cap. That is the one way a deploy could cost money, so the repository ships with a placeholder that Wrangler refuses, and nothing deploys until the real ID is filled in.
+`wrangler.jsonc` names the account in `account_id`. Without one, `wrangler deploy` would use whichever account the machine happens to be logged in to: a work account on Workers Paid, say, where usage is billed with no cap. That is the one way a deploy could cost money, so `npm run deploy` refuses without a real ID there. The repository names the account the public instance runs in.
 
 1. Find the dedicated account's ID: in the [dashboard](https://dash.cloudflare.com), search (<kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd>) for **Copy account ID**, or copy it from **Account details** on the **Workers & Pages** page. It is 32 hexadecimal characters. `npx wrangler whoami` also lists the IDs of the accounts you're logged in to.
-2. Put it in `wrangler.jsonc`, replacing the placeholder: `"account_id": "<the 32 characters>"`, and commit it. An account ID isn't a secret: it identifies the account, and only a login can act on it.
+2. Put it in `wrangler.jsonc`, replacing the one there: `"account_id": "<the 32 characters>"`, and commit it. An account ID isn't a secret: it identifies the account, and only a login can act on it.
 
-**A fork deploys to its own account,** so it replaces the ID with its own before its first deploy. Never deploy someone else's ID: Wrangler would refuse anyway, since your login has no access to their account.
+**A fork deploys to its own account,** so it replaces the ID with its own before its first deploy, and removes or replaces the `routes` entry, which names the public instance's domain. Never deploy someone else's ID: Wrangler would refuse anyway, since your login has no access to their account.
 
 ## Deploy
 
@@ -33,7 +33,7 @@ To update, run `npm run deploy` again. **Always use `npm run deploy`, never a ba
 
 ### A custom domain
 
-Optional. Add the domain to the account as a zone on the Free plan, then add it to the Worker in the dashboard (**Workers & Pages → justsend → Settings → Domains & Routes**). Nothing in the code needs to change: the Worker only accepts WebSocket upgrades whose `Origin` is the request's own origin, so any domain works ([signaling.md](signaling.md#connecting)). Links use the address the host's page was opened on.
+Optional. Add the domain to the account as a zone on the Free plan, then name it in `wrangler.jsonc`'s `routes`, as `{ "pattern": "send.example.com", "custom_domain": true }`; the next deploy creates its DNS record and certificate. Nothing else needs to change: the Worker only accepts WebSocket upgrades whose `Origin` is the request's own origin, so any domain works ([signaling.md](signaling.md#connecting)). Links use the address the host's page was opened on.
 
 Keep the domain's registration outside this account. Buying it through Cloudflare's registrar needs a payment method, and this account must not have one.
 
