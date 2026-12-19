@@ -5,7 +5,7 @@
 // It reports exactly one end. Core has no timers, so noticing a dead connection is done here: a failed or
 // long-disconnected connection, a closed channel, or a first connection that never opens in time.
 
-import { MAX_FRAME_BYTES, type SignalChannel } from '../core';
+import { MAX_FRAME_BYTES, type SignalChannel, type Transport } from '../core';
 import { decodeSignal, encodeSignal, type SignalPayload } from './signal-payload';
 import { DataChannelTransport } from './transport';
 
@@ -37,7 +37,8 @@ export interface PeerLinkOptions {
 	connectTimeoutMs: number;
 	/** A connection disconnected for longer than this is dead. */
 	disconnectedGraceMs: number;
-	onOpen(transport: DataChannelTransport): void;
+	/** The data channel, as core's Transport (a DataChannelTransport). */
+	onOpen(transport: Transport): void;
 	/** Called once, unless the link was closed by close(). `wasOpen`: the channel had opened. */
 	onEnd(reason: LinkEnd, wasOpen: boolean): void;
 }
