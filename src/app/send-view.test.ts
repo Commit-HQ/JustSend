@@ -83,6 +83,39 @@ describe('the send page’s rows', () => {
 		);
 	});
 
+	it('show only the first file not yet done as active, as the host does', () => {
+		// Core marks a file active once its first chunk is sent, which can be inside the flow-control window
+		// while the file before it still waits for its receipt.
+		const three: Picked[] = [...picked, { id: 'f2', name: 'three.bin', size: 2_000 }];
+		const ahead = snapshot({
+			files: [
+				{ name: 'one.pdf', storedName: null, size: 1_000, confirmedBytes: 400, state: 'active' },
+				{ name: 'two.jpg', storedName: null, size: 3_000, confirmedBytes: 0, state: 'active' },
+				{ name: 'three.bin', storedName: null, size: 2_000, confirmedBytes: 0, state: 'active' }
+			]
+		});
+		expect(sendRows(three, ahead).map((row) => row.state)).toEqual(['active', 'queued', 'queued']);
+		const later = snapshot({
+			files: [
+				{ name: 'one.pdf', storedName: null, size: 1_000, confirmedBytes: 1_000, state: 'done' },
+				{ name: 'two.jpg', storedName: null, size: 3_000, confirmedBytes: 0, state: 'active' },
+				{ name: 'three.bin', storedName: null, size: 2_000, confirmedBytes: 0, state: 'active' }
+			]
+		});
+		expect(sendRows(three, later).map((row) => row.state)).toEqual(['done', 'active', 'queued']);
+	});
+
+	it('keep a stopped batch’s later files cancelled, not queued', () => {
+		const stopped = snapshot({
+			phase: 'cancelled',
+			files: [
+				{ name: 'one.pdf', storedName: null, size: 1_000, confirmedBytes: 200, state: 'aborted' },
+				{ name: 'two.jpg', storedName: null, size: 3_000, confirmedBytes: 0, state: 'aborted' }
+			]
+		});
+		expect(sendRows(picked, stopped).map((row) => row.state)).toEqual(['cancelled', 'cancelled']);
+	});
+
 	it('are queued before the batch starts', () => {
 		expect(sendRows(picked, null).map((row) => row.state)).toEqual(['queued', 'queued']);
 	});
@@ -128,6 +161,47 @@ describe('the send page’s rows', () => {
 });
 
 describe('the send page from a real transfer', () => {
+	it('never shows two files in progress, while core sends ahead into the next one', async () => {
+		const sender = new SenderSession();
+		const receiver = new ReceiverSession(new MemorySink());
+		await connect(sender, receiver);
+		// Small files fit the flow-control window together, so core starts each before the last one's receipt.
+		const files = [
+			{ name: 'a.bin', size: 100_000 },
+			{ name: 'b.bin', size: 100_000 },
+			{ name: 'c.bin', size: 300_000 }
+		];
+		const batch: Picked[] = files.map((file, i) => ({ id: `f${i}`, ...file }));
+		let coreAhead = false;
+		// Collected rather than thrown: the session catches what its listeners throw.
+		const wrong: string[] = [];
+		const check = () => {
+			const snap = sender.snapshot();
+			if (snap.files.filter((file) => file.state === 'active').length > 1) coreAhead = true;
+			const rows = sendRows(batch, snap);
+			const active = rows.flatMap((row, i) => (row.state === 'active' ? [i] : []));
+			const firstUndone = rows.findIndex((row) => row.state !== 'done');
+			if (active.length > 1 || (active.length === 1 && active[0] !== firstUndone)) {
+				wrong.push(`sender: ${rows.map((row) => row.state).join(' ')}`);
+			}
+			// The host's rows follow the same rule: it writes one file at a time.
+			const host = receiver.snapshot().files.map((file) => file.state);
+			const hostFirstUndone = host.findIndex((state) => state !== 'done');
+			if (host.some((state, i) => state === 'active' && i !== hostFirstUndone)) {
+				wrong.push(`host: ${host.join(' ')}`);
+			}
+		};
+		sender.on(check);
+		receiver.on(check);
+		const done = nextEvent(sender, 'batch-done');
+		sender.start(patternSource(files));
+		check();
+		await done;
+		await settle();
+		expect(coreAhead).toBe(true);
+		expect(wrong).toEqual([]);
+	});
+
 	it('says Delivered once the batch-done receipt arrives, with every row done', async () => {
 		const sender = new SenderSession();
 		const receiver = new ReceiverSession(new MemorySink());
