@@ -49,6 +49,7 @@ const PROBLEMS: Record<string, Problem> = {
 	'unsupported-storage': { kind: 'unsupported', what: 'storage' },
 	'private-window': { kind: 'private-window' },
 	'storage-full': { kind: 'storage-full' },
+	'permission-lost': { kind: 'permission-lost' },
 	failed: { kind: 'failed', detail: 'DataChannel closed: sctp-failure (chunk 1842 of 9310)' }
 };
 
@@ -144,6 +145,19 @@ const RECEIVE: MockState<ReceiveView>[] = [
 		group: 'Session',
 		label: 'Waiting, sender couldn’t connect',
 		view: (t) => session('waiting', 'folder', t, { notice: problem('cant-connect') })
+	},
+	{
+		id: 'notice-permission',
+		group: 'Session',
+		label: 'Folder permission lost',
+		view: (t) => session('waiting', 'folder', t, { notice: problem('permission-lost') })
+	},
+	{
+		id: 'notice-lost',
+		group: 'Session',
+		label: 'Connection lost, gave up',
+		view: (t) =>
+			session('waiting', 'folder', t, { notice: { kind: 'failed', detail: 'connection lost' } })
 	},
 	{
 		id: 'connecting',
@@ -436,7 +450,8 @@ export function mockReceive(ui: Mounted<ReceiveView>, actions: ReceiveActions): 
 			saved = new Set(HOSTILE_FILES.map((file) => file.id));
 			showStored();
 		},
-		clearStored: () => mock.show({ ...session('waiting', 'browser', 0), files: [] })
+		clearStored: () => mock.show({ ...session('waiting', 'browser', 0), files: [] }),
+		regrant: () => mock.open('waiting')
 	} satisfies ReceiveActions);
 }
 

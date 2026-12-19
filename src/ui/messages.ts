@@ -63,11 +63,14 @@ export function problemMessage(
 				title: 'This link isn’t complete',
 				body: 'Part of it seems to be missing. Ask for the link again, and make sure you copy all of it.'
 			};
-		case 'link-ended':
-			return {
+		case 'link-ended': {
+			const message: Message = {
 				title: 'This link has ended',
 				body: 'The person who made it has closed it. Ask them for a new one.'
 			};
+			if (problem.detail) message.detail = problem.detail;
+			return message;
+		}
 		case 'link-busy':
 			return {
 				title: 'Someone else is sending',
@@ -118,7 +121,25 @@ export function problemMessage(
 						title: 'The recipient is out of space',
 						body: 'Their device doesn’t have room for these files. Ask them to free up some space, then try again.'
 					};
+		case 'permission-lost':
+			return side === 'receive'
+				? {
+						title: 'JustSend can’t save into your folder anymore',
+						body: 'Your browser took back the permission to save files there. Allow it again, then ask the sender to try again. The link stays open.'
+					}
+				: {
+						title: 'The recipient can’t save files right now',
+						body: 'Their browser stopped letting JustSend save into their folder. Ask them to allow it again, then try again.'
+					};
 		case 'failed': {
+			if (where === 'notice' && side === 'receive') {
+				const notice: Message = {
+					title: 'The connection was lost',
+					body: 'The sender’s connection dropped and didn’t come back. The link stays open, so they can send again.'
+				};
+				if (problem.detail) notice.detail = problem.detail;
+				return notice;
+			}
 			const message: Message = {
 				title: 'Something went wrong',
 				body:
