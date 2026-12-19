@@ -1,8 +1,10 @@
 # Cloudflare adds these headers to the static files (https://developers.cloudflare.com/workers/static-assets/headers/).
 # The Worker's /api/* answers set their own. Vite copies this file to dist/client as it is.
 
-# Every page: only the site's own files, no inline code, no framing, no referrer, and none of the powerful
-# features JustSend doesn't use. Trusted Types allow no HTML from strings, and one policy, "justsend", which
+# Every page: only the site's own files, no inline code, no framing, no referrer, HTTPS only for a year, and
+# none of the powerful features JustSend doesn't use. HSTS leaves out includeSubDomains and preload, so a
+# custom domain's other subdomains are never forced onto HTTPS by this site (workers.dev is preloaded as a
+# whole anyway). Browsers ignore the header over plain HTTP, such as local previews. Trusted Types allow no HTML from strings, and one policy, "justsend", which
 # src/workers/index.ts creates to start the site's own module Workers.
 /*
   Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types justsend
@@ -10,6 +12,7 @@
   X-Content-Type-Options: nosniff
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-origin
+  Strict-Transport-Security: max-age=31536000
   Permissions-Policy: accelerometer=(), bluetooth=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), hid=(), idle-detection=(), magnetometer=(), microphone=(), midi=(), payment=(), publickey-credentials-get=(), serial=(), usb=(), xr-spatial-tracking=()
   Cache-Control: no-cache
 

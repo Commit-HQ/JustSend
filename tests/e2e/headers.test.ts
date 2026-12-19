@@ -57,6 +57,8 @@ test('the pages are sent with the security headers', async ({ request }) => {
 		expect(headers['x-content-type-options']).toBe('nosniff');
 		expect(headers['cross-origin-opener-policy']).toBe('same-origin');
 		expect(headers['cross-origin-resource-policy']).toBe('same-origin');
+		// A year, and nothing about subdomains, which belong to whoever owns a custom domain.
+		expect(headers['strict-transport-security']).toBe('max-age=31536000');
 		expect(headers['permissions-policy']).toContain('camera=()');
 		expect(headers['cache-control']).toBe('no-cache');
 	}
