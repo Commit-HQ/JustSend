@@ -107,7 +107,7 @@ Pull requests, ideas and bug reports are all welcome.
 - Run `npm run validate` before opening a pull request. CI runs the same checks, plus the end-to-end tests, and never deploys.
 - Text goes into the page with `textContent`, never as HTML: the CSP enforces Trusted Types, and a test fails on HTML sinks. Module Workers start through `startWorker` in `src/workers/`, the only code allowed to make a script address.
 - A change to the wire protocol changes [docs/protocol.md](docs/protocol.md) and its test vectors with it. A change to signaling changes `worker/`, `src/net/` and [docs/signaling.md](docs/signaling.md) together.
-- Bundling a new asset or library? Check that its license allows it, and keep its license with it.
+- Bundling a new asset or library? Check that its license allows it, and add it to [`public/third-party-notices.txt`](public/third-party-notices.txt).
 
 The reasons behind the design are in the [decisions](docs/decisions.md). Security issues go to the address in [SECURITY.md](SECURITY.md), not to public issues.
 
@@ -117,4 +117,4 @@ The reasons behind the design are in the [decisions](docs/decisions.md). Securit
 
 ## License
 
-[GNU AGPL v3.0](LICENSE). The bundled Geist fonts and the HPKE libraries keep their own licenses.
+[GNU AGPL v3.0](LICENSE). The bundled Geist fonts and the HPKE libraries keep their own licenses, listed in [`public/third-party-notices.txt`](public/third-party-notices.txt), which the site serves at `/third-party-notices.txt`.
