@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest';
+import { beamPeriod } from './beam';
+import { splitExtension } from './dom';
+import { problemMessage, receiveStatus, sendStatus } from './messages';
+import type { Problem, ReceivePhase, SendPhase } from './view';
+
+const problems: Problem[] = [
+	{ kind: 'cant-connect' },
+	{ kind: 'busy-today', resetsAt: Date.UTC(2026, 11, 20) },
+	{ kind: 'offline' },
+	{ kind: 'expired' },
+	{ kind: 'link-invalid' },
+	{ kind: 'link-ended' },
+	{ kind: 'link-busy' },
+	{ kind: 'stopped', by: 'you' },
+	{ kind: 'stopped', by: 'them' },
+	{ kind: 'unsupported', what: 'webrtc' },
+	{ kind: 'unsupported', what: 'storage' },
+	{ kind: 'private-window' },
+	{ kind: 'storage-full' },
+	{ kind: 'failed', detail: 'sctp-failure' }
+];
+
+/** Plain English: something to say, short sentences, and no exclamation marks. */
+function expectPlain(text: string) {
+	expect(text.trim()).not.toBe('');
+	expect(text).not.toContain('!');
+}
+
+describe('problem messages', () => {
+	for (const side of ['receive', 'send'] as const) {
+		for (const problem of problems) {
+			it(`say what happened and what to do: ${side} ${JSON.stringify(problem)}`, () => {
+				const message = problemMessage(problem, side, 'screen', Date.UTC(2026, 11, 19, 11), {
+					locale: 'en-GB',
+					timeZone: 'Europe/Zagreb'
+				});
+				expectPlain(message.title);
+				expectPlain(message.body);
+			});
+		}
+	}
+
+	it('suggest another network when the two can’t connect', () => {
+		expect(problemMessage({ kind: 'cant-connect' }, 'send').body).toContain('phone hotspot');
+		expect(problemMessage({ kind: 'cant-connect' }, 'receive', 'notice').body).toContain(
+			'phone hotspot'
+		);
+	});
+
+	it('give the local time the free capacity resets', () => {
+		const message = problemMessage(
+			{ kind: 'busy-today', resetsAt: Date.UTC(2026, 11, 20) },
+			'receive',
+			'screen',
+			Date.UTC(2026, 11, 19, 11),
+			{ locale: 'en-GB', timeZone: 'Europe/Zagreb' }
+		);
+		expect(message.body).toContain('Try again after 01:00 tomorrow.');
+	});
+
+	it('keep developer detail apart from the message', () => {
+		const message = problemMessage({ kind: 'failed', detail: 'sctp-failure' }, 'send');
+		expect(message.detail).toBe('sctp-failure');
+		expect(message.body).not.toContain('sctp');
+	});
+});
+
+describe('status messages', () => {
+	it('exist for every phase', () => {
+		const receive: ReceivePhase[] = [
+			'waiting',
+			'connecting',
+			'receiving',
+			'reconnecting',
+			'received'
+		];
+		for (const phase of receive) {
+			const folder = receiveStatus(phase, 'folder', 'JustSend 2026-12-19 14.05', 3);
+			expectPlain(folder.title);
+			expectPlain(folder.body);
+		}
+		const send: SendPhase[] = [
+			'connecting',
+			'waiting-for-recipient',
+			'sending',
+			'reconnecting',
+			'delivered'
+		];
+		for (const phase of send) {
+			expectPlain(sendStatus(phase, 1).title);
+			expectPlain(sendStatus(phase, 2).body);
+		}
+	});
+
+	it('count files in plain English', () => {
+		expect(sendStatus('sending', 1).title).toBe('Sending 1 file');
+		expect(sendStatus('sending', 3).title).toBe('Sending 3 files');
+		expect(receiveStatus('received', 'folder', 'JustSend 2026-12-19 14.05', 2).body).toContain(
+			'JustSend 2026-12-19 14.05'
+		);
+	});
+});
+
+describe('splitExtension', () => {
+	it('keeps the extension apart so it stays visible', () => {
+		expect(splitExtension('report.final.pdf')).toEqual(['report.final', '.pdf']);
+		expect(splitExtension('archive.tar.gz')).toEqual(['archive.tar', '.gz']);
+	});
+
+	it('leaves names without a real extension whole', () => {
+		expect(splitExtension('.env')).toEqual(['.env', '']);
+		expect(splitExtension('README')).toEqual(['README', '']);
+		expect(splitExtension('v1.2 notes and more')).toEqual(['v1.2 notes and more', '']);
+	});
+
+	it('splits on the real last dot, whatever bidi controls do to the display', () => {
+		expect(splitExtension('invoice\u202Egpj.exe')).toEqual(['invoice\u202Egpj', '.exe']);
+	});
+});
+
+describe('beamPeriod', () => {
+	it('pulses faster as the transfer speeds up, in a few steps', () => {
+		expect(beamPeriod(null)).toBeGreaterThan(beamPeriod(1e6));
+		expect(beamPeriod(1e6)).toBeGreaterThan(beamPeriod(20e6));
+		expect(beamPeriod(20e6)).toBeGreaterThan(beamPeriod(100e6));
+		expect(beamPeriod(11e6)).toBe(beamPeriod(12e6));
+	});
+});

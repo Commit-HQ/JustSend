@@ -1,0 +1,241 @@
+/* The plain pages: How it works, Privacy, and Not found. Long-form text in the same calm system. */
+
+.page {
+	display: grid;
+	justify-items: center;
+	padding: 1.5rem var(--page-gutter) 4rem;
+}
+
+.prose {
+	inline-size: min(100%, 42rem);
+	color: var(--text-2);
+	font-size: 1rem;
+	line-height: 1.7;
+
+	& h1 {
+		margin: 0.75rem 0 0;
+		font-size: clamp(2rem, 1.5rem + 2.2vw, 3rem);
+		font-weight: 600;
+		line-height: 1.06;
+		letter-spacing: -0.04em;
+		color: var(--text);
+	}
+
+	& h2 {
+		margin: 0 0 0.75rem;
+		font-size: 1.375rem;
+		font-weight: 600;
+		line-height: 1.25;
+		letter-spacing: -0.025em;
+		color: var(--text);
+	}
+
+	& p {
+		margin: 0 0 1rem;
+	}
+
+	& strong {
+		font-weight: 500;
+		color: var(--text);
+	}
+
+	& section {
+		position: relative;
+		margin-block-start: 3.5rem;
+		padding-block-start: 2rem;
+		border-block-start: 1px solid var(--line);
+	}
+
+	& .lead {
+		margin-block-start: 1.25rem;
+	}
+}
+
+.prose-head {
+	padding-block: 1.5rem 0.5rem;
+}
+
+.prose-beam {
+	inline-size: min(100%, 22rem);
+	margin-block-start: 2.5rem;
+}
+
+/* The section number, small and quiet. */
+.step {
+	margin: 0 0 0.5rem;
+	font-family: var(--font-mono);
+	font-size: 0.75rem;
+	letter-spacing: 0.08em;
+	color: var(--text-3);
+}
+
+/* The parts of a link. */
+.anatomy {
+	margin: 1.5rem 0;
+	border: 1px solid var(--line);
+	border-radius: var(--radius-l);
+	background: var(--surface);
+	overflow: clip;
+}
+
+.anatomy-link {
+	margin: 0 !important;
+	padding: 1.25rem 1.25rem;
+	border-block-end: 1px solid var(--line);
+	background: var(--bg);
+	font-family: var(--font-mono);
+	font-size: clamp(0.875rem, 0.8rem + 0.5vw, 1.0625rem);
+	color: var(--text);
+	overflow-wrap: anywhere;
+}
+
+.part-quiet {
+	color: var(--text-3);
+}
+
+.part-hash,
+.part-pin,
+.part-secret {
+	padding-block-end: 0.125rem;
+	border-block-end: 2px solid;
+}
+
+.part-hash {
+	color: var(--text);
+	border-color: var(--text-3);
+}
+
+.part-pin {
+	color: var(--accent);
+	border-color: var(--accent-a40);
+}
+
+.part-secret {
+	color: var(--calm);
+	border-color: var(--calm);
+	border-block-end-style: dashed;
+}
+
+.anatomy-parts {
+	display: grid;
+	gap: 1rem;
+	margin: 0;
+	padding: 1.25rem;
+
+	& dt {
+		display: flex;
+		align-items: center;
+		gap: 0.625rem;
+		font-weight: 500;
+		color: var(--text);
+	}
+
+	& dd {
+		margin: 0.125rem 0 0 1.375rem;
+		font-size: 0.9375rem;
+	}
+}
+
+.swatch {
+	inline-size: 0.75rem;
+	block-size: 2px;
+	flex: none;
+}
+
+.swatch-hash {
+	background: var(--text-3);
+}
+
+.swatch-pin {
+	background: var(--accent);
+}
+
+.swatch-secret {
+	background: repeating-linear-gradient(90deg, var(--calm) 0 3px, transparent 3px 5px);
+}
+
+/* Lists of plain facts with an icon each. */
+.ledger,
+.limit-list {
+	display: grid;
+	gap: 0.5rem;
+	margin: 0 0 1.25rem;
+	padding: 0;
+	list-style: none;
+}
+
+.ledger li {
+	display: flex;
+	align-items: flex-start;
+	gap: 0.75rem;
+	padding: 0.75rem 1rem;
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+	background: var(--surface);
+	color: var(--text);
+
+	& .icon {
+		margin-block-start: 0.2em;
+		color: var(--text-3);
+	}
+}
+
+.ledger-never .icon {
+	color: var(--calm);
+}
+
+.limit-list li {
+	display: flex;
+	align-items: flex-start;
+	gap: 0.875rem;
+	padding: 1rem 1.125rem;
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+	background: var(--surface);
+
+	& p {
+		margin: 0;
+	}
+
+	& .icon {
+		margin-block-start: 0.25em;
+		color: var(--text-3);
+	}
+}
+
+.prose-foot {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	margin-block-start: 3rem;
+}
+
+/* Not found. */
+.page-lost {
+	align-items: center;
+}
+
+.lost {
+	display: grid;
+	justify-items: center;
+	gap: 1rem;
+	max-inline-size: 30rem;
+	text-align: center;
+
+	& h1 {
+		margin: 0;
+		font-size: clamp(1.75rem, 1.4rem + 1.6vw, 2.5rem);
+		font-weight: 600;
+		line-height: 1.1;
+		letter-spacing: -0.035em;
+	}
+
+	& .lead {
+		margin-block-end: 1rem;
+	}
+}
+
+.lost-beam {
+	inline-size: min(100%, 18rem);
+	margin-block-end: 1.5rem;
+}

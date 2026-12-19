@@ -4,18 +4,111 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="color-scheme" content="dark" />
+		<meta name="theme-color" content="#07090d" />
 		<meta
 			name="description"
 			content="Ask anyone for files. They arrive straight on your computer, end-to-end encrypted and peer-to-peer."
 		/>
 		<title>JustSend</title>
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+		<link rel="manifest" href="/site.webmanifest" />
 		<script type="module" src="/receive.ts"></script>
 	</head>
 	<body>
-		<main>
-			<h1>JustSend</h1>
-			<p>Work in progress.</p>
+		<header class="site-header">
+			<a class="wordmark" href="/">
+				<svg class="glyph" viewBox="0 0 28 16" aria-hidden="true" focusable="false">
+					<line class="glyph-beam" x1="7" y1="8" x2="21" y2="8" />
+					<circle class="glyph-you" cx="5" cy="8" r="3.25" />
+					<circle class="glyph-peer" cx="23" cy="8" r="2.75" />
+				</svg>
+				<span>JustSend</span>
+			</a>
+			<nav class="site-nav" aria-label="Site">
+				<a href="/how">How it works</a>
+			</nav>
+		</header>
+
+		<main id="main" class="app" data-app="receive">
+			<section class="screen screen-start" data-screen="start" hidden>
+				<div class="hero">
+					<div class="hero-beam" data-ref="startBeam"></div>
+					<h1 class="hero-title">Ask anyone for files</h1>
+					<p class="lead">
+						Create a link and send it to them. Their files come straight to your computer,
+						end-to-end encrypted, and are never stored anywhere in between.
+					</p>
+					<div class="hero-actions">
+						<button class="btn btn-primary btn-lg" type="button" data-ref="create">
+							<span class="spinner" aria-hidden="true"></span>
+							<span data-ref="createLabel">Create link</span>
+						</button>
+						<p class="hint" data-ref="storageHint"></p>
+					</div>
+					<ul class="facts" aria-label="About JustSend">
+						<li><span data-icon="lock"></span>End-to-end encrypted</li>
+						<li><span data-icon="key"></span>Post-quantum</li>
+						<li><span data-icon="nodes"></span>Peer-to-peer</li>
+					</ul>
+				</div>
+			</section>
+
+			<section class="screen screen-session" data-screen="session" hidden>
+				<div class="console" data-ref="console">
+					<div class="console-beam" data-ref="beam"></div>
+					<h1 class="status-title">
+						<span data-ref="status"></span
+						><span class="title-check" data-ref="statusCheck" data-icon="check" hidden></span>
+					</h1>
+					<p class="status-body" data-ref="statusBody"></p>
+				</div>
+
+				<div class="notice" data-ref="notice" hidden>
+					<span class="notice-icon" data-icon="alert"></span>
+					<div class="notice-text">
+						<h2 class="notice-title" data-ref="noticeTitle"></h2>
+						<p data-ref="noticeBody"></p>
+					</div>
+				</div>
+
+				<section class="panel link-panel" aria-labelledby="link-heading">
+					<div class="panel-head">
+						<h2 class="label" id="link-heading">Your link</h2>
+						<p class="expiry" data-ref="expiry"></p>
+					</div>
+					<div class="link-row">
+						<p class="link-box" data-ref="linkBox">
+							<span class="link-start" data-ref="linkStart"></span
+							><span class="link-end" data-ref="linkEnd"></span>
+						</p>
+						<div class="link-actions" data-ref="linkActions"></div>
+					</div>
+					<p class="copy-hint" data-ref="copyHint" hidden></p>
+					<div class="panel-foot">
+						<p class="destination" data-ref="destination">
+							<span class="destination-icon" data-ref="destinationIcon"></span>
+							<span data-ref="destinationText"></span
+							><bdi class="destination-name" data-ref="destinationName"></bdi>
+						</p>
+						<div data-ref="closeSlot"></div>
+					</div>
+				</section>
+
+				<div data-ref="sessionFiles"></div>
+			</section>
+
+			<section class="screen screen-ended" data-screen="ended" hidden>
+				<div class="console console-problem">
+					<div class="console-beam" data-ref="endedBeam"></div>
+					<span class="problem-icon" data-ref="endedIcon" data-icon="alert"></span>
+					<h1 class="status-title" data-ref="endedTitle"></h1>
+					<p class="status-body" data-ref="endedBody"></p>
+					<code class="problem-detail" data-ref="endedDetail" hidden></code>
+					<div class="actions" data-ref="endedActions"></div>
+				</div>
+				<div data-ref="endedFiles"></div>
+			</section>
 		</main>
 	</body>
 </html>

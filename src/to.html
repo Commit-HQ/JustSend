@@ -4,18 +4,102 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="color-scheme" content="dark" />
+		<meta name="theme-color" content="#07090d" />
 		<meta
 			name="description"
 			content="Send files straight to the person who asked for them, end-to-end encrypted and peer-to-peer."
 		/>
 		<title>Send files · JustSend</title>
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+		<link rel="manifest" href="/site.webmanifest" />
 		<script type="module" src="/send.ts"></script>
 	</head>
 	<body>
-		<main>
-			<h1>Send files</h1>
-			<p>Work in progress.</p>
+		<header class="site-header">
+			<a class="wordmark" href="/">
+				<svg class="glyph" viewBox="0 0 28 16" aria-hidden="true" focusable="false">
+					<line class="glyph-beam" x1="7" y1="8" x2="21" y2="8" />
+					<circle class="glyph-you" cx="5" cy="8" r="3.25" />
+					<circle class="glyph-peer" cx="23" cy="8" r="2.75" />
+				</svg>
+				<span>JustSend</span>
+			</a>
+			<nav class="site-nav" aria-label="Site">
+				<a href="/how">How it works</a>
+			</nav>
+		</header>
+
+		<main id="main" class="app" data-app="send">
+			<section class="screen screen-pick" data-screen="pick" hidden>
+				<div class="intro">
+					<h1 class="page-title">Send files</h1>
+					<p class="lead">
+						They go straight to the person who sent you this link, end-to-end encrypted. Nothing is
+						stored anywhere in between.
+					</p>
+				</div>
+
+				<div class="dropzone" data-ref="dropzone">
+					<button class="dropzone-button" type="button" data-ref="choose">
+						<span class="dropzone-icon" data-icon="upload"></span>
+						<span class="dropzone-title" data-ref="chooseLabel">Choose files</span>
+						<span class="dropzone-sub">or drop them here</span>
+					</button>
+					<input
+						class="visually-hidden"
+						type="file"
+						multiple
+						tabindex="-1"
+						aria-hidden="true"
+						data-ref="input"
+					/>
+				</div>
+				<p class="hint" data-ref="pickHint" hidden></p>
+
+				<div data-ref="pickFiles"></div>
+
+				<div class="send-bar" data-ref="sendBar" hidden>
+					<button class="btn btn-primary btn-lg btn-block" type="button" data-ref="send">
+						<span data-icon="arrow"></span>
+						<span data-ref="sendLabel">Send</span>
+					</button>
+					<p class="keep-open">
+						<span data-icon="clock"></span>Keep this page open until it says Delivered.
+					</p>
+				</div>
+
+				<ul class="facts" aria-label="About JustSend">
+					<li><span data-icon="lock"></span>End-to-end encrypted</li>
+					<li><span data-icon="key"></span>Post-quantum</li>
+					<li><span data-icon="nodes"></span>Peer-to-peer</li>
+				</ul>
+			</section>
+
+			<section class="screen screen-transfer" data-screen="transfer" hidden>
+				<div class="console">
+					<div class="console-beam" data-ref="beam"></div>
+					<h1 class="status-title">
+						<span data-ref="status"></span
+						><span class="title-check" data-ref="statusCheck" data-icon="check" hidden></span>
+					</h1>
+					<p class="status-body" data-ref="statusBody"></p>
+					<div class="actions" data-ref="transferActions"></div>
+				</div>
+				<div data-ref="transferFiles"></div>
+			</section>
+
+			<section class="screen screen-problem" data-screen="problem" hidden>
+				<div class="console console-problem">
+					<div class="console-beam" data-ref="problemBeam"></div>
+					<span class="problem-icon" data-ref="problemIcon" data-icon="alert"></span>
+					<h1 class="status-title" data-ref="problemTitle"></h1>
+					<p class="status-body" data-ref="problemBody"></p>
+					<code class="problem-detail" data-ref="problemDetail" hidden></code>
+					<div class="actions" data-ref="problemActions"></div>
+				</div>
+				<div data-ref="problemFiles"></div>
+			</section>
 		</main>
 	</body>
 </html>

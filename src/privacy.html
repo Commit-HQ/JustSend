@@ -4,15 +4,102 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="color-scheme" content="dark" />
+		<meta name="theme-color" content="#07090d" />
 		<meta name="description" content="What JustSend sees, keeps and never sees." />
 		<title>Privacy · JustSend</title>
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+		<link rel="manifest" href="/site.webmanifest" />
 		<script type="module" src="/page.ts"></script>
 	</head>
 	<body>
-		<main>
-			<h1>Privacy</h1>
-			<p>Work in progress.</p>
+		<header class="site-header">
+			<a class="wordmark" href="/">
+				<svg class="glyph" viewBox="0 0 28 16" aria-hidden="true" focusable="false">
+					<line class="glyph-beam" x1="7" y1="8" x2="21" y2="8" />
+					<circle class="glyph-you" cx="5" cy="8" r="3.25" />
+					<circle class="glyph-peer" cx="23" cy="8" r="2.75" />
+				</svg>
+				<span>JustSend</span>
+			</a>
+			<nav class="site-nav" aria-label="Site">
+				<a href="/how">How it works</a>
+			</nav>
+		</header>
+
+		<main id="main" class="page">
+			<article class="prose">
+				<header class="prose-head">
+					<p class="label">Privacy</p>
+					<h1>There is almost nothing to see</h1>
+					<p class="lead">
+						JustSend is built so that your files never touch a server. This page lists everything
+						the server does see, which is very little.
+					</p>
+				</header>
+
+				<section aria-labelledby="never">
+					<h2 id="never">What the server never sees</h2>
+					<ul class="ledger ledger-never">
+						<li><span data-icon="lock"></span>The names of your files</li>
+						<li><span data-icon="lock"></span>Their sizes</li>
+						<li><span data-icon="lock"></span>Their contents</li>
+						<li><span data-icon="lock"></span>The secret part of your link, after the #</li>
+					</ul>
+					<p>
+						Nothing is stored. There are no cookies, no analytics and no tracking, and the pages
+						load nothing from other sites, not even fonts.
+					</p>
+				</section>
+
+				<section aria-labelledby="sees">
+					<h2 id="sees">What the server does see</h2>
+					<ul class="ledger">
+						<li><span data-icon="eye"></span>That a room exists</li>
+						<li><span data-icon="eye"></span>When the two browsers connect to it</li>
+						<li>
+							<span data-icon="eye"></span>Their IP addresses while they’re connected, like any
+							website
+						</li>
+						<li>
+							<span data-icon="eye"></span>The size and timing of the small setup messages it passes
+							between them
+						</li>
+						<li>
+							<span data-icon="eye"></span>Anonymous daily counts of how often direct connections
+							succeed or fail
+						</li>
+					</ul>
+					<p>
+						The room is how the two browsers find each other. Its id is derived from the link, but
+						it isn’t the link: the part after the # never reaches the server. The daily counts tell
+						us whether JustSend works for most people; they say nothing about who.
+					</p>
+				</section>
+
+				<section aria-labelledby="between">
+					<h2 id="between">Between the two of you</h2>
+					<p>
+						A direct connection shows each side’s IP address to the other. That happens only after
+						the handshake, so only to someone who holds the link. Anyone with the link can send you
+						files while it’s open, so share it privately and close it when you’re done.
+					</p>
+				</section>
+
+				<section aria-labelledby="who">
+					<h2 id="who">Who runs it</h2>
+					<p>
+						JustSend is made by Commit and hosted on Cloudflare’s free plan, so it costs nothing to
+						run. It is open source under the AGPL-3.0: you can
+						<a href="https://github.com/Commit-HQ/JustSend" rel="noopener">read the code</a>, and
+						the footer of every page shows the exact version you’re using.
+					</p>
+					<p>
+						Questions about privacy go to
+						<a href="mailto:commit-devs@proton.me">commit-devs@proton.me</a>.
+					</p>
+				</section>
+			</article>
 		</main>
 	</body>
 </html>
