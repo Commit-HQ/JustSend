@@ -9,8 +9,8 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  # Types, formatting, unit tests (in Node and in the Workers runtime), the build, and a deploy dry run.
-  # Needs no cloud credentials and never deploys.
+  # Types, formatting, unit tests (in Node, in Chromium, Firefox and WebKit, and in the Workers runtime),
+  # the build, and a deploy dry run. Needs no cloud credentials and never deploys.
   validate:
     runs-on: ubuntu-latest
     steps:
@@ -20,6 +20,8 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      # The browser unit tests (src/**/*.browser.test.ts) run in all three engines.
+      - run: npx playwright install --with-deps chromium firefox webkit
       - run: npm run validate
 
   # The production build in Chromium, served locally the way Cloudflare serves it.
