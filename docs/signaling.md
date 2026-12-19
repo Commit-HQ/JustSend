@@ -17,12 +17,12 @@ Upgrade: websocket
 
 The Worker answers before upgrading:
 
-| Status | When |
-|---|---|
-| `426` | Not a WebSocket upgrade |
-| `400` | Malformed `roomId`, `role` or `v` |
-| `403` | Wrong `Origin` |
-| `429` | Too many rooms created from one address (host only), see [Limits](#limits) |
+| Status | When                                                                       |
+| ------ | -------------------------------------------------------------------------- |
+| `426`  | Not a WebSocket upgrade                                                    |
+| `400`  | Malformed `roomId`, `role` or `v`                                          |
+| `403`  | Wrong `Origin`                                                             |
+| `429`  | Too many rooms created from one address (host only), see [Limits](#limits) |
 
 A browser that gets `429` or `5xx` on the upgrade, or Cloudflare's error 1027, shows "JustSend is busy right now" rather than a generic failure: on the Free plan that is what an exhausted daily quota looks like, and the Room can't say so itself.
 
@@ -114,40 +114,40 @@ These only increment anonymous daily counters ([Stats](#stats)); nothing about t
 { "type": "error", "code": "<code>", "message": "<for developers, never shown verbatim>" }
 ```
 
-| Code | Meaning | Fatal |
-|---|---|---|
-| `bad-message` | Malformed, unknown, oversized or out-of-order frame | yes |
-| `room-taken` | `claim` with a token that doesn't match | yes |
-| `no-host` | The room doesn't exist or has ended | yes |
-| `busy` | Another sender is already in the room | yes |
-| `expired` | The room reached its hard end | yes |
-| `host-gone` | The host didn't come back within the grace period | yes |
-| `rate-limited` | Too many frames | yes |
+| Code           | Meaning                                             | Fatal |
+| -------------- | --------------------------------------------------- | ----- |
+| `bad-message`  | Malformed, unknown, oversized or out-of-order frame | yes   |
+| `room-taken`   | `claim` with a token that doesn't match             | yes   |
+| `no-host`      | The room doesn't exist or has ended                 | yes   |
+| `busy`         | Another sender is already in the room               | yes   |
+| `expired`      | The room reached its hard end                       | yes   |
+| `host-gone`    | The host didn't come back within the grace period   | yes   |
+| `rate-limited` | Too many frames                                     | yes   |
 
 Every fatal error is followed by closing the socket with `4004`. Other close codes:
 
-| Code | Meaning |
-|---|---|
-| `4000` | The host closed the room |
+| Code   | Meaning                                     |
+| ------ | ------------------------------------------- |
+| `4000` | The host closed the room                    |
 | `4001` | Replaced by a newer socket of the same host |
-| `4002` | Kicked by the host |
-| `4003` | The room expired |
-| `4004` | After a fatal `error` frame |
-| `1003` | Binary frame |
-| `1009` | Frame too large |
+| `4002` | Kicked by the host                          |
+| `4003` | The room expired                            |
+| `4004` | After a fatal `error` frame                 |
+| `1003` | Binary frame                                |
+| `1009` | Frame too large                             |
 
 ## Limits
 
-| What | Limit |
-|---|---|
-| Hosts per room | 1 socket (a newer one with the right token replaces it) |
-| Senders per room | 1 at a time (`busy` for others) |
-| Frame size | 65,536 bytes; `data` at most 60,000 characters |
-| Frames per socket | 120 per minute, 2,000 in total (`rate-limited`) |
-| Time to first frame | 10 seconds |
-| Host grace period | 5 minutes after the host's socket drops without `close`; then `host-gone` and the room ends |
-| Room lifetime | 24 hours from the first `claim`; then `expired` |
-| Rooms created per address | 20 per minute (`429`), if the plan offers rate limiting; never stored |
+| What                      | Limit                                                                                       |
+| ------------------------- | ------------------------------------------------------------------------------------------- |
+| Hosts per room            | 1 socket (a newer one with the right token replaces it)                                     |
+| Senders per room          | 1 at a time (`busy` for others)                                                             |
+| Frame size                | 65,536 bytes; `data` at most 60,000 characters                                              |
+| Frames per socket         | 120 per minute, 2,000 in total (`rate-limited`)                                             |
+| Time to first frame       | 10 seconds                                                                                  |
+| Host grace period         | 5 minutes after the host's socket drops without `close`; then `host-gone` and the room ends |
+| Room lifetime             | 24 hours from the first `claim`; then `expired`                                             |
+| Rooms created per address | 20 per minute (`429`), if the plan offers rate limiting; never stored                       |
 
 ## What the Room keeps
 
