@@ -1,0 +1,31 @@
+node_modules
+
+# Output
+/dist
+.wrangler
+*.tsbuildinfo
+
+# Tests
+/test-results
+/playwright-report
+/blob-report
+/playwright/.cache
+/tmp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env and local secrets
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+
+# Vite
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+
+# Local tooling
+.idea/
