@@ -8,18 +8,28 @@ Host JustSend in a Cloudflare account of its own, on the Free plan, with no paym
 
 - **Free plan limits are per account.** Every Worker and Durable Object in an account shares the same daily quota. A busy day for JustSend must not take down other apps that live in the same account, and theirs must not take down JustSend.
 - **With no card on file, nothing can ever be charged.** On the Free plan, going over a limit refuses requests instead of billing them. Without a payment method, a paid product can't be switched on by mistake either.
+- **Turn on two-factor authentication** for the account (**My Profile → Authentication**), and for every member's login. The account serves the JavaScript that every visitor runs, and that code is the trust root: whoever can deploy to the account can serve pages that leak keys and files ([protocol.md §16](protocol.md#16-threat-model)).
+
+### The account ID pins every deploy
+
+`wrangler.jsonc` names the account in `account_id`. Without one, `wrangler deploy` would use whichever account the machine happens to be logged in to: a work account on Workers Paid, say, where usage is billed with no cap. That is the one way a deploy could cost money, so the repository ships with a placeholder that Wrangler refuses, and nothing deploys until the real ID is filled in.
+
+1. Find the dedicated account's ID: in the [dashboard](https://dash.cloudflare.com), search (<kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd>) for **Copy account ID**, or copy it from **Account details** on the **Workers & Pages** page. It is 32 hexadecimal characters. `npx wrangler whoami` also lists the IDs of the accounts you're logged in to.
+2. Put it in `wrangler.jsonc`, replacing the placeholder: `"account_id": "<the 32 characters>"`, and commit it. An account ID isn't a secret: it identifies the account, and only a login can act on it.
+
+**A fork deploys to its own account,** so it replaces the ID with its own before its first deploy. Never deploy someone else's ID: Wrangler would refuse anyway, since your login has no access to their account.
 
 ## Deploy
 
 You need Node.js 24, npm, and the repository set up as in the [README](../README.md#run-it-locally).
 
-1. Run `npx wrangler login` and sign in to the dedicated account.
+1. Run `npx wrangler login` and sign in with a login that can use the dedicated account.
 2. Run `npm run validate`. It runs every check CI runs, builds, and ends with `wrangler deploy --dry-run`, which uploads nothing.
-3. Run `npm run build`. It writes the pages to `dist/client` and the Worker to `dist/justsend`, and leaves `.wrangler/deploy/config.json`, which points Wrangler at the build instead of the sources.
-4. Run `npx wrangler deploy`. It uploads the build with the configuration generated from `wrangler.jsonc`. The first deploy also creates the `Room` and `Stats` Durable Object classes, from the `v1` migration.
+3. Run `npm run deploy`. It refuses unless `wrangler.jsonc` names a real account ID (and `CLOUDFLARE_ACCOUNT_ID`, if set, agrees), then prints `wrangler whoami`: the email Wrangler is logged in as, and the accounts and IDs it can use.
+4. **Read it, and answer the question.** Check that the account ID in `wrangler.jsonc` is the dedicated account's, that this login can use it, and that nothing else looks wrong. Only a `y` goes on: the script then builds the pages to `dist/client` and the Worker to `dist/justsend`, and runs `wrangler deploy`, which uploads that build to the account in `wrangler.jsonc`. The first deploy also creates the `Room` and `Stats` Durable Object classes, from the `v1` migration. (`npm run deploy -- --yes` skips the question, for someone who has just read `whoami`; without a terminal and without `--yes`, it refuses.)
 5. Open the Worker's `workers.dev` address, `https://justsend.<your-subdomain>.workers.dev`, which Wrangler prints after deploying. The subdomain is the account's own, chosen once for the whole account.
 
-To update, run `npm run build` and `npx wrangler deploy` again. Always build first: `wrangler deploy` uploads whatever the last build left in `dist/`. Open pages keep the code they loaded. Cloudflare restarts Durable Objects on a deploy, which closes their WebSockets; the pages reconnect with the same token, and a transfer on a direct connection carries on.
+To update, run `npm run deploy` again. **Always use `npm run deploy`, never a bare `wrangler deploy`:** the script checks the account and builds first, while `wrangler deploy` uploads whatever the last build left in `dist/`. Open pages keep the code they loaded. Cloudflare restarts Durable Objects on a deploy, which closes their WebSockets; the pages reconnect with the same token, and a transfer on a direct connection carries on.
 
 ### A custom domain
 
@@ -28,6 +38,8 @@ Optional. Add the domain to the account as a zone on the Free plan, then add it 
 Keep the domain's registration outside this account. Buying it through Cloudflare's registrar needs a payment method, and this account must not have one.
 
 The `workers.dev` address stays on as well (`"workers_dev": true` in `wrangler.jsonc`). Version preview addresses are off (`"preview_urls": false`).
+
+The pages are sent with `Strict-Transport-Security: max-age=31536000` (`public/_headers`), so browsers that have visited once only use HTTPS for a year. It leaves out `includeSubDomains` and `preload` on purpose: on a custom domain, the domain's other subdomains aren't this site's to force onto HTTPS. `workers.dev` is on the browsers' HSTS preload list as a whole anyway.
 
 ## Never enable
 
@@ -50,7 +62,8 @@ curl https://justsend.<your-subdomain>.workers.dev/api/stats
 - `days` covers the last 30 UTC dates, today included, oldest first. Days without reports are left out, and older rows are deleted.
 - `iceOk` counts send pages whose direct connection opened; `iceFailed` counts those whose first connection never did, which with no relay means the two networks couldn't reach each other. Only the sender's page reports, at most once for each outcome, so a page that failed and then connected on Try again counts once in each.
 - `iceFailed / (iceFailed + iceOk)` is roughly the share of transfers that a relay would rescue. That number decides whether JustSend needs one.
-- The answer is cached for 5 minutes (`Cache-Control: public, max-age=300`). Each uncached call is one Worker request and one Durable Object request.
+- **The counts are indicative, not exact.** Anyone can make a link and point their own sender pages at it, and each connection may report once, so a script could inflate either number. The limit of 30 sender connections a minute from one address blunts that, but can't rule it out. Read them as a trend over days, next to what people tell you.
+- The answer is cached for 5 minutes in browsers (`Cache-Control: public, max-age=300`). Each uncached call is one Worker request and one Durable Object request, and one address may make 10 a minute ([signaling.md](signaling.md#limits)).
 
 Nothing else is kept: a row is a date and two numbers ([signaling.md](signaling.md#stats)).
 
@@ -60,7 +73,9 @@ The Free plan's limits are daily. When one is used up, Cloudflare refuses the re
 
 The pages are static assets, so they keep loading. A new link can't be made and an open one can't be joined: both pages ask `/api/health`, which answers `503` or `429`, and say "JustSend is busy today" with the time of the reset in the person's own time zone. Transfers already on a direct connection don't need the Worker and carry on.
 
-The worst that abuse can do is use up the day's quota. A Worker rate limit allows at most 20 new rooms a minute from one address ([signaling.md](signaling.md#limits)), which slows a script down but can't stop a determined one.
+The worst that abuse can do is use up the day's quota, and that costs nothing. Per-address limits slow it down ([signaling.md](signaling.md#limits)): from one IPv4 address or IPv6 /64, at most 20 new rooms, 30 sender connections, 60 health checks that reach a Durable Object, and 10 stats reads a minute. They keep one address from spending the Durable Objects' quota, which is what the signaling uses. They can't protect the Worker's own 100,000 daily requests: every request to `/api/*` runs the Worker and counts, a refused one included, so about 100,000 requests from anywhere still end the day. Nothing inside the Worker can prevent that, and Cloudflare's own DDoS protection only stops floods it recognizes as attacks.
+
+If a custom domain is in use, its zone's Free plan includes one WAF rate limiting rule, counting requests per IP address over 10 seconds, which Cloudflare applies before the Worker runs. A rule for `/api/*` there would protect the Worker's requests on that domain, though not on the `workers.dev` address, which has no WAF.
 
 ## Tooling notes
 

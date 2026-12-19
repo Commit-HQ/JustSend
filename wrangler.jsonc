@@ -1,6 +1,13 @@
 {
 	"$schema": "./node_modules/wrangler/config-schema.json",
 	"name": "justsend",
+	// The dedicated Free plan account with no card that JustSend is deployed to (docs/hosting.md). Without
+	// it, `wrangler deploy` uses whichever account the machine is logged in to, which could be one on
+	// Workers Paid, billed with no cap. Until the real ID is filled in, this placeholder makes every deploy
+	// fail: it has characters no account ID can have, so Wrangler refuses it before contacting Cloudflare,
+	// even with CLOUDFLARE_ACCOUNT_ID set, and `npm run deploy` refuses to start. Local development, the
+	// tests and `wrangler deploy --dry-run` don't use it. A fork puts its own account's ID here.
+	"account_id": "<the dedicated free account ID, see docs/hosting.md>",
 	// The newest date both installed workerd builds (Wrangler's and the Vite plugin's) accept. Raise it
 	// deliberately, after reading what the newer dates change.
 	"compatibility_date": "2026-12-10",
