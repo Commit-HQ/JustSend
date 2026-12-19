@@ -27,6 +27,10 @@ import {
 
 const FIREFOX_PREFS = { 'media.peerconnection.ice.obfuscate_host_addresses': false };
 
+// Firefox and WebKit launch with the project's launch options unless told otherwise, and those carry
+// Chromium's command-line flag (playwright.config.ts), which WebKit on Linux refuses to start with.
+const NO_CHROMIUM_ARGS = { args: [] };
+
 /** Skips the test when the engine isn't installed (`npx playwright install firefox webkit`). */
 function needs(engine: BrowserType): void {
 	test.skip(
@@ -62,7 +66,10 @@ async function deliver(host: BrowserContext, sender: BrowserContext, bigBytes: n
 
 test('Firefox sends to Chromium, into the picked folder', async ({ browser, playwright }) => {
 	needs(playwright.firefox);
-	const firefox = await playwright.firefox.launch({ firefoxUserPrefs: FIREFOX_PREFS });
+	const firefox = await playwright.firefox.launch({
+		...NO_CHROMIUM_ARGS,
+		firefoxUserPrefs: FIREFOX_PREFS
+	});
 	const { hostPage, files, complaints } = await deliver(
 		await folderHost(browser),
 		await firefox.newContext(),
@@ -79,7 +86,10 @@ test('Chromium sends to Firefox, into browser storage, saved from there', async 
 	baseURL
 }) => {
 	needs(playwright.firefox);
-	const firefox = await playwright.firefox.launch({ firefoxUserPrefs: FIREFOX_PREFS });
+	const firefox = await playwright.firefox.launch({
+		...NO_CHROMIUM_ARGS,
+		firefoxUserPrefs: FIREFOX_PREFS
+	});
 	const { hostPage, files, complaints } = await deliver(
 		await firefox.newContext({ baseURL }),
 		await browser.newContext(),
@@ -93,7 +103,7 @@ test('Chromium sends to Firefox, into browser storage, saved from there', async 
 
 test('WebKit sends to Chromium, into the picked folder', async ({ browser, playwright }) => {
 	needs(playwright.webkit);
-	const webkit = await playwright.webkit.launch();
+	const webkit = await playwright.webkit.launch(NO_CHROMIUM_ARGS);
 	const sender = await webkit.newContext();
 	await needsWebRTC(sender);
 	const { hostPage, files, complaints } = await deliver(
@@ -115,6 +125,7 @@ test('Chromium sends to WebKit, into browser storage, saved from there', async (
 	// Playwright's WebKit contexts are ephemeral, like Safari's Private Browsing, and have no origin private
 	// file system; the page would rightly say private windows can't receive. A persistent one is a window.
 	const host = await playwright.webkit.launchPersistentContext(testInfo.outputPath('webkit'), {
+		...NO_CHROMIUM_ARGS,
 		baseURL
 	});
 	await needsWebRTC(host);

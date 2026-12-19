@@ -6,6 +6,8 @@
 # custom domain's other subdomains are never forced onto HTTPS by this site (workers.dev is preloaded as a
 # whole anyway). Browsers ignore the header over plain HTTP, such as local previews. Trusted Types allow no HTML from strings, and one policy, "justsend", which
 # src/workers/index.ts creates to start the site's own module Workers.
+# Permissions-Policy leaves out bluetooth: Chromium on Linux doesn't know it, and a feature a browser
+# doesn't know puts an error in the console of every page.
 /*
   Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types justsend
   Referrer-Policy: no-referrer
@@ -13,7 +15,7 @@
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-origin
   Strict-Transport-Security: max-age=31536000
-  Permissions-Policy: accelerometer=(), bluetooth=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), hid=(), idle-detection=(), magnetometer=(), microphone=(), midi=(), payment=(), publickey-credentials-get=(), serial=(), usb=(), xr-spatial-tracking=()
+  Permissions-Policy: accelerometer=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), hid=(), idle-detection=(), magnetometer=(), microphone=(), midi=(), payment=(), publickey-credentials-get=(), serial=(), usb=(), xr-spatial-tracking=()
   Cache-Control: no-cache
 
 # Vite's hashed files never change under their name, so browsers keep them for a year.
