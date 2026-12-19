@@ -1,0 +1,10 @@
+{
+	// The Worker and its Durable Objects, with the Workers runtime's types and bindings that `npm run types`
+	// generates from wrangler.jsonc into worker-configuration.d.ts.
+	"extends": "../tsconfig.base.json",
+	"compilerOptions": {
+		"lib": ["ES2024"],
+		"types": ["@cloudflare/vitest-plugin/types"]
+	},
+	"include": [".", "../worker-configuration.d.ts"]
+}

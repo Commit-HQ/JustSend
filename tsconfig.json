@@ -1,0 +1,10 @@
+{
+	// Everything that runs in Node: the configs, the Playwright tests, and the unit tests under src/, which
+	// Vitest runs in Node against the browsers' code (hence DOM). src/ and worker/ have their own.
+	"extends": "./tsconfig.base.json",
+	"compilerOptions": {
+		"lib": ["ES2024", "DOM", "DOM.Iterable"],
+		"types": ["node", "vite/client"]
+	},
+	"include": ["*.config.ts", "tests", "src/**/*.test.ts", "src/env.d.ts"]
+}

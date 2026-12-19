@@ -1,0 +1,40 @@
+{
+	"name": "justsend",
+	"private": true,
+	"version": "0.0.0",
+	"description": "Ask anyone for files. They arrive straight on your computer, end-to-end encrypted and peer-to-peer.",
+	"license": "AGPL-3.0-only",
+	"type": "module",
+	"scripts": {
+		"dev": "vite dev",
+		"build": "vite build",
+		"preview": "wrangler dev --port 4173 --var ICE_SERVERS:[] --show-interactive-dev-session=false",
+		"types": "wrangler types --strict-vars=false",
+		"check": "wrangler types --strict-vars=false --check && tsc -p src && tsc -p worker && tsc -p .",
+		"lint": "prettier --check .",
+		"format": "prettier --write .",
+		"test": "vitest run",
+		"test:e2e": "playwright test",
+		"validate": "npm run check && npm run lint && npm run test && npm run build && wrangler deploy --dry-run"
+	},
+	"engines": {
+		"node": ">=24 <25"
+	},
+	"dependencies": {
+		"@fontsource-variable/geist": "^5.3.1",
+		"@fontsource-variable/geist-mono": "^5.3.1",
+		"@hpke/core": "^1.10.1",
+		"@hpke/hybridkem-x-wing": "^0.7.1"
+	},
+	"devDependencies": {
+		"@cloudflare/vite-plugin": "^1.72.3",
+		"@cloudflare/vitest-plugin": "^1.13.0",
+		"@playwright/test": "^1.66.1",
+		"@types/node": "^24.19.5",
+		"prettier": "^3.10.3",
+		"typescript": "^6.0.3",
+		"vite": "^8.4.4",
+		"vitest": "^5.1.2",
+		"wrangler": "^4.176.0"
+	}
+}

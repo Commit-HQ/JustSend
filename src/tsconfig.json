@@ -1,0 +1,11 @@
+{
+	// The browsers' code: the pages and their module Web Workers. The tests next to it run in Node and are
+	// checked by the root tsconfig.json.
+	"extends": "../tsconfig.base.json",
+	"compilerOptions": {
+		"lib": ["ES2024", "DOM", "DOM.Iterable", "DOM.AsyncIterable", "WebWorker"],
+		"types": ["vite/client"]
+	},
+	"include": ["."],
+	"exclude": ["**/*.test.ts"]
+}

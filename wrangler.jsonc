@@ -1,0 +1,50 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "justsend",
+	// The newest date both installed workerd builds (Wrangler's and the Vite plugin's) accept. Raise it
+	// deliberately, after reading what the newer dates change.
+	"compatibility_date": "2026-12-10",
+	// The Worker only answers /api/*: signaling for a link's Room and the anonymous counters. The pages are
+	// static files, built by Vite into dist/client, which the Cloudflare Vite plugin points `assets` at, so
+	// no directory is named here.
+	"main": "./worker/index.ts",
+	"assets": {
+		// Only /api/* runs the Worker. Every other request is a static file, which Cloudflare serves for free
+		// on every plan without counting it against the Worker's daily requests.
+		"run_worker_first": ["/api/*"],
+		// An address no page has gets dist/client/404.html, with status 404.
+		"not_found_handling": "404-page",
+		// /how serves how.html, and /how.html redirects to /how.
+		"html_handling": "auto-trailing-slash"
+	},
+	// One Room per link holds its two WebSockets (docs/signaling.md), and one Stats object keeps the
+	// anonymous daily counters behind /api/stats.
+	"durable_objects": {
+		"bindings": [
+			{ "name": "ROOM", "class_name": "Room" },
+			{ "name": "STATS", "class_name": "Stats" }
+		]
+	},
+	// The Free plan only offers SQLite-backed Durable Objects, so both classes are created as such. A class
+	// that's added later needs a new migration with a new tag; never edit this one.
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "Stats"] }],
+	"vars": {
+		// The ICE servers the Room hands to both browsers, as a JSON array of RTCIceServer that the Worker
+		// parses. Production uses Cloudflare's free public STUN and no TURN (docs/decisions.md). Local dev
+		// and the tests use [] instead: vite.config.ts overrides it for `npm run dev`, `npm run preview`
+		// passes --var, and vitest.config.ts sets the binding for the Worker tests.
+		"ICE_SERVERS": "[{\"urls\":\"stun:stun.cloudflare.com:3478\"}]"
+	},
+	// The workers.dev address serves the current version. No preview address for each uploaded version.
+	"workers_dev": true,
+	"preview_urls": false,
+	// No logs, traces or Issues are collected or kept: the Room handles who connects to whom, and none of
+	// that should end up anywhere. Without observability no source maps are uploaded either.
+	"observability": {
+		"enabled": false,
+		"logs": { "enabled": false, "invocation_logs": false, "persist": false },
+		"traces": { "enabled": false, "persist": false }
+	},
+	// Wrangler itself sends no usage metrics about this project.
+	"send_metrics": false
+}

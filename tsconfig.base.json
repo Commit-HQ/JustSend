@@ -1,0 +1,20 @@
+{
+	// What every part of JustSend shares. Each part's tsconfig.json adds its own libraries and types:
+	// src/ (the browsers), worker/ (the Workers runtime) and the root one (Node: configs and tests).
+	"compilerOptions": {
+		"strict": true,
+		"noUncheckedIndexedAccess": true,
+		"noImplicitOverride": true,
+		"noFallthroughCasesInSwitch": true,
+		"target": "ES2024",
+		"module": "ESNext",
+		"moduleResolution": "bundler",
+		"moduleDetection": "force",
+		"verbatimModuleSyntax": true,
+		"isolatedModules": true,
+		"resolveJsonModule": true,
+		"noEmit": true,
+		"skipLibCheck": true,
+		"types": []
+	}
+}
