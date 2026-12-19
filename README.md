@@ -30,15 +30,22 @@ The files never touch Cloudflare, so the only server work is the pages and a few
 ## Security, in brief
 
 - **End to end.** The keys come from HPKE with X-Wing (ML-KEM-768 + X25519), which stays secure as long as either holds. Files are encrypted with AES-256-GCM, chunk by chunk, and every chunk is checked before it's written. The messages that set up the connection are sealed with keys from the same handshake. WebRTC's own encryption underneath isn't post-quantum, but the files are already encrypted inside it.
-- **The server can't get in the middle.** The link carries a fingerprint of the host's key and a secret, after the `#`, which browsers never send to a server. The server sees only a room id derived from them.
+- **The server can't get in the middle.** The link carries a fingerprint of the host's key and a secret, after the `#`, which browsers never send to a server. The server sees a room id derived from them, from which the secret can't be worked out. It does relay the host's public key, so the fingerprint isn't secret, and doesn't need to be: it only lets the sender check that key.
 - **What you still trust, and what's still visible:**
   - **Whoever operates the site serves the JavaScript.** A modified page could leak keys and files, and no protocol can prevent that. The code is open source and every page names the commit it was built from; running your own copy removes the trust.
   - **A direct connection shows each side's IP address to the other**, and only after the handshake, so only to someone who holds the link.
   - **In production, WebRTC asks Cloudflare's public STUN server for your public address** (`ICE_SERVERS` in [`wrangler.jsonc`](wrangler.jsonc)), so that server sees your IP address.
-  - **The signaling server sees metadata:** both IP addresses, when they connect, the room id, and the timing and sizes of the setup messages.
+  - **The signaling server sees metadata:** both IP addresses, when they connect, the room id, the host's public key, and the timing and sizes of the setup messages.
   - **Anyone who gets the link can send you files** while it's open. Share it privately.
 
 The full threat model is in [docs/protocol.md §16](docs/protocol.md#16-threat-model), and how to report a vulnerability in [SECURITY.md](SECURITY.md).
+
+### For sensitive files
+
+- **Use desktop browsers, and keep both pages in the foreground** until the transfer is done. Phones and background tabs can pause or close a page mid-transfer.
+- **Receive in a Chromium browser with a folder** (Chrome, Edge), or in one with enough free browser storage for the whole batch.
+- **Press Close link when you're done.** It ends the link and its keys, so nobody else can use it.
+- **After an interrupted transfer into a folder,** delete any leftover file ending in `.crswap`, and the empty file beside it with the real name. Neither is the complete file.
 
 ## Browser support
 
