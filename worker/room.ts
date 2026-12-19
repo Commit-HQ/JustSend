@@ -128,8 +128,14 @@ export class Room extends DurableObject<Env> {
 		}
 	}
 
-	override async webSocketClose(ws: WebSocket): Promise<void> {
+	override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
 		await this.onGone(ws);
+		// Completes the closing handshake, so the browser sees its socket closed rather than waiting.
+		try {
+			ws.close(code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000, 'closed');
+		} catch {
+			// The runtime already answered, or the connection is gone (1006 has no Close frame to answer).
+		}
 	}
 
 	override async webSocketError(ws: WebSocket): Promise<void> {
