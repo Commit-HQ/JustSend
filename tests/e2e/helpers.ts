@@ -2,7 +2,7 @@
 // the production build with no ICE servers, so they connect over host candidates.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { finished } from 'node:stream/promises';
 import {
@@ -186,6 +186,22 @@ export async function waitForProgress(page: Page, fraction: number): Promise<voi
 	await expect
 		.poll(() => progress(page), { timeout: 30_000, intervals: [50] })
 		.toBeGreaterThanOrEqual(fraction);
+}
+
+/** Browser storage: presses Save for each named file and hashes what was downloaded, as name → SHA-256. */
+export async function savedHashes(host: Page, names: string[]): Promise<Record<string, string>> {
+	const saved: Record<string, string> = {};
+	for (const name of names) {
+		const downloading = host.waitForEvent('download');
+		await host.getByRole('button', { name: `Save ${name}` }).click();
+		const download = await downloading;
+		expect(await download.failure()).toBeNull();
+		// WebKit on macOS reports the name decomposed (NFD), as macOS file names traditionally are: the same
+		// name, so it's compared composed.
+		const savedName = download.suggestedFilename().normalize('NFC');
+		saved[savedName] = sha256(readFileSync((await download.path())!));
+	}
+	return saved;
 }
 
 /** The session subfolder the folder mode wrote into, as name → SHA-256. */
