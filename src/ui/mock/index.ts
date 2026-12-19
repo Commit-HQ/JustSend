@@ -165,7 +165,16 @@ const RECEIVE: MockState<ReceiveView>[] = [
 		group: 'Session',
 		label: 'Receiving, server unreachable',
 		animated: true,
-		view: (t) => session('receiving', 'folder', t, { notice: problem('server-unreachable') })
+		view: (t) =>
+			session('receiving', 'folder', t, {
+				notice: { kind: 'server-unreachable', channelOpen: true }
+			})
+	},
+	{
+		id: 'notice-server-waiting',
+		group: 'Session',
+		label: 'Waiting, server unreachable',
+		view: (t) => session('waiting', 'folder', t, { notice: problem('server-unreachable') })
 	},
 	{
 		id: 'notice-lost',
@@ -356,6 +365,23 @@ const SEND: MockState<SendView>[] = [
 			screen: 'transfer',
 			phase: 'sending',
 			...transfer(HOSTILE_FILES, t),
+			notice: { kind: 'server-unreachable', channelOpen: true }
+		})
+	},
+	{
+		id: 'connecting-server',
+		group: 'Transfer',
+		label: 'connecting, server unreachable',
+		view: () => ({
+			screen: 'transfer',
+			phase: 'connecting',
+			files: queued(),
+			stats: {
+				totalBytes: total(HOSTILE_FILES),
+				confirmedBytes: 0,
+				bytesPerSecond: null,
+				secondsLeft: null
+			},
 			notice: problem('server-unreachable')
 		})
 	},

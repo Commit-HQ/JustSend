@@ -12,7 +12,7 @@ import { createTransportPair, MemorySink } from '../core/testing';
 import type { SendActions, SendView } from '../ui/view';
 import { SendController } from './send';
 import { fakePageDeps, fakeTimers, FakeUi, idle, until, type Fakes } from './testing/fakes';
-import { ANSWER_TIMEOUT_MS } from './timing';
+import { ANSWER_TIMEOUT_MS, RECOVERY_LIMIT_MS, ROOM_UNREACHABLE_LIMIT_MS } from './timing';
 
 // The send page's lifecycle with a fake Room and fake connections, and a real host handshake on the other
 // side: when it waits, rejoins, gives up, and what it never lets go of.
@@ -123,7 +123,7 @@ describe('the send page, waiting for the host', () => {
 		signaling.emit({ type: 'down' });
 		signaling.emit({ type: 'retrying', health: 'offline' });
 		expect(notice(page)).toEqual({ kind: 'offline' });
-		await vi.advanceTimersByTimeAsync(10 * ANSWER_TIMEOUT_MS);
+		await vi.advanceTimersByTimeAsync(ROOM_UNREACHABLE_LIMIT_MS - 1_000);
 		expect(signaling.rejoins).toBe(0);
 		expect(phase(page)).toBe('connecting');
 
@@ -134,12 +134,61 @@ describe('the send page, waiting for the host', () => {
 		expect(signaling.rejoins).toBe(0);
 	});
 
-	it('says the server can’t be reached when the socket retries while online', async () => {
+	it('says the server can’t be reached when the socket retries while online, then gives up after a while', async () => {
+		const page = await sendPage();
+		await pressSend(page);
+		const signaling = page.fakes.signaling();
+		signaling.emit({ type: 'down' });
+		signaling.emit({ type: 'retrying', health: 'ok' });
+		// No direct connection, so the notice mustn't promise that files keep going.
+		expect(notice(page)).toEqual({ kind: 'server-unreachable', channelOpen: false });
+		await vi.advanceTimersByTimeAsync(ROOM_UNREACHABLE_LIMIT_MS - 1);
+		expect(phase(page)).toBe('connecting');
+		await vi.advanceTimersByTimeAsync(1);
+		expect(view(page)).toMatchObject({
+			screen: 'problem',
+			problem: { kind: 'server-unreachable' },
+			canRetry: true
+		});
+		expect(signaling.done).toBe(true);
+	});
+
+	it('says it’s offline after a while when the browser is', async () => {
+		const page = await sendPage();
+		await pressSend(page);
+		page.fakes.signaling().emit({ type: 'down' });
+		page.fakes.signaling().emit({ type: 'retrying', health: 'offline' });
+		await vi.advanceTimersByTimeAsync(ROOM_UNREACHABLE_LIMIT_MS);
+		expect(view(page)).toMatchObject({
+			screen: 'problem',
+			problem: { kind: 'offline' },
+			canRetry: true
+		});
+	});
+
+	it('starts the wait over when the Room comes back in time', async () => {
+		const page = await sendPage();
+		await pressSend(page);
+		const signaling = page.fakes.signaling();
+		signaling.emit({ type: 'down' });
+		await vi.advanceTimersByTimeAsync(ROOM_UNREACHABLE_LIMIT_MS - 1_000);
+		signaling.joined();
+		signaling.emit({ type: 'down' });
+		await vi.advanceTimersByTimeAsync(ROOM_UNREACHABLE_LIMIT_MS - 1_000);
+		expect(phase(page)).toBe('connecting');
+	});
+
+	it('says JustSend is busy today, with the reset time, when the Room is used up', async () => {
 		const page = await sendPage();
 		await pressSend(page);
 		page.fakes.signaling().emit({ type: 'down' });
 		page.fakes.signaling().emit({ type: 'retrying', health: 'busy' });
-		expect(notice(page)).toEqual({ kind: 'server-unreachable' });
+		expect(view(page)).toMatchObject({
+			screen: 'problem',
+			problem: { kind: 'busy-today', resetsAt: expect.any(Number) },
+			canRetry: true
+		});
+		expect(page.fakes.signaling().done).toBe(true);
 	});
 
 	it('stops waiting once the host’s accept has come', async () => {
@@ -167,7 +216,7 @@ describe('the send page, with a working connection', () => {
 			end: { kind: 'error', code: 'capacity' }
 		});
 		expect(page.fakes.link().closed).toBe(false);
-		expect(notice(page)).toEqual({ kind: 'server-unreachable' });
+		expect(notice(page)).toEqual({ kind: 'server-unreachable', channelOpen: true });
 		await until(() => phase(page) === 'delivered', 'delivery');
 		expect(page.fakes.links).toHaveLength(1);
 	});
@@ -187,7 +236,32 @@ describe('the send page, with a working connection', () => {
 		await vi.advanceTimersByTimeAsync(10 * 60_000);
 		expect(page.fakes.link().closed).toBe(false);
 		expect(phase(page)).toBe('sending');
-		expect(notice(page)).toEqual({ kind: 'server-unreachable' });
+		expect(notice(page)).toEqual({ kind: 'server-unreachable', channelOpen: true });
+
+		// The connection goes too: with no way back in until midnight, the page says so at once.
+		page.fakes.link().ended('disconnected');
+		expect(view(page)).toMatchObject({ screen: 'problem', problem: { kind: 'busy-today' } });
+	});
+
+	it('says the server can’t be reached when a dropped connection can’t be set up again without it', async () => {
+		const page = await sendPage();
+		page.actions.addFiles([new File([new Uint8Array(10_000_000)], 'big.bin')]);
+		page.actions.send();
+		await until(() => page.fakes.signalings.length === 1, 'the join');
+		page.fakes.signaling().joined();
+		await handshake(page);
+		page.fakes.link().opened(createTransportPair().a);
+		page.fakes.signaling().emit({ type: 'down' });
+		page.fakes.signaling().emit({ type: 'retrying', health: 'ok' });
+		page.fakes.link().ended('disconnected');
+		expect(phase(page)).toBe('reconnecting');
+		expect(notice(page)).toEqual({ kind: 'server-unreachable', channelOpen: false });
+		await vi.advanceTimersByTimeAsync(Math.max(RECOVERY_LIMIT_MS, ROOM_UNREACHABLE_LIMIT_MS));
+		expect(view(page)).toMatchObject({
+			screen: 'problem',
+			problem: { kind: 'server-unreachable' },
+			canRetry: true
+		});
 	});
 
 	it('shows why the Room ended once the connection goes too, mid-transfer', async () => {

@@ -20,7 +20,13 @@ import {
 	type LinkParts,
 	type SessionEvent
 } from '../core';
-import { newToken, type LinkEnd, type SignalingEnd, type SignalingEvent } from '../net';
+import {
+	newToken,
+	type Health,
+	type LinkEnd,
+	type SignalingEnd,
+	type SignalingEvent
+} from '../net';
 import type { Transport } from '../core';
 import type { Mounted, Problem, SendActions, SendView } from '../ui/view';
 import { backoffDelay, LINK_BACKOFF } from './backoff';
@@ -28,6 +34,7 @@ import { browserPageDeps, type Link, type PageDeps, type Signaling } from './dep
 import {
 	CONNECTION_LOST,
 	isConnectionNotice,
+	noticeForView,
 	problemForFailure,
 	senderCanRetry,
 	senderProblemForEnd
@@ -49,6 +56,7 @@ import {
 	DISCONNECTED_GRACE_MS,
 	RECOVERY_LIMIT_MS,
 	REJOIN_GRACE_MS,
+	ROOM_UNREACHABLE_LIMIT_MS,
 	TICK_MS
 } from './timing';
 
@@ -106,6 +114,13 @@ export class SendController {
 	/** The host's answer is overdue (ANSWER_TIMEOUT_MS), and how often that led to a rejoin. */
 	#answerTimer: ReturnType<typeof setTimeout> | null = null;
 	#answerRejoins = 0;
+	/**
+	 * The socket to the Room dropped after this page was in it, and isn't back yet; what /api/health said
+	 * last; and how long a send with no direct connection waits for it (ROOM_UNREACHABLE_LIMIT_MS).
+	 */
+	#roomDown = false;
+	#lastHealth: Health = 'ok';
+	#unreachableTimer: ReturnType<typeof setTimeout> | null = null;
 	/** This send has had a working connection; failures after it are drops, not "can't connect". */
 	#everConnected = false;
 	#reported = new Set<'ice-ok' | 'ice-failed'>();
@@ -222,6 +237,8 @@ export class SendController {
 		this.#hostPresent = true;
 		// A new seat in the room: whatever ended the last one is behind us.
 		this.#roomGone = null;
+		this.#roomDown = false;
+		this.#lastHealth = 'ok';
 		const signaling: Signaling = this.#deps.signaling(
 			{ roomId, role: 'sender', token: this.#token },
 			(event) => {
@@ -238,6 +255,8 @@ export class SendController {
 				if (event.frame.type !== 'joined') return;
 				this.#iceServers = event.frame.iceServers;
 				this.#hostPresent = event.frame.hostPresent;
+				this.#roomDown = false;
+				this.#lastHealth = 'ok';
 				if (isConnectionNotice(this.#notice)) this.#notice = null;
 				break;
 			case 'frame': {
@@ -253,8 +272,11 @@ export class SendController {
 			}
 			case 'down':
 				// Reconnecting already; the hello can't come meanwhile, so the wait for it pauses.
+				this.#roomDown = true;
 				break;
 			case 'retrying':
+				this.#roomDown = true;
+				this.#lastHealth = event.health;
 				// A direct connection that is open carries on without the Room; without one, being offline is
 				// the likelier cause, and the person can do something about it.
 				this.#notice =
@@ -266,6 +288,7 @@ export class SendController {
 				return this.#signalingEnded(event.end);
 		}
 		this.#syncAnswerTimer();
+		this.#syncUnreachable();
 		this.#render();
 	}
 
@@ -393,8 +416,9 @@ export class SendController {
 			this.#everConnected = true;
 			this.#report('ice-ok');
 		}
-		if (isConnectionNotice(this.#notice)) this.#notice = null;
+		if (isConnectionNotice(this.#notice) && !this.#roomDown) this.#notice = null;
 		this.#endRecovery();
+		this.#syncUnreachable();
 		this.#render();
 	}
 
@@ -423,6 +447,7 @@ export class SendController {
 			this.#connection = 'idle';
 		}
 		this.#syncAnswerTimer();
+		this.#syncUnreachable();
 		this.#render();
 	}
 
@@ -438,7 +463,11 @@ export class SendController {
 		this.#recovery = { attempt: 0 };
 		this.#deadline = setTimeout(() => {
 			this.#deadline = null;
-			if (this.#recovery) this.#showProblem({ kind: 'failed', detail: CONNECTION_LOST });
+			if (!this.#recovery) return;
+			// Without the Room no reconnection could be set up: that is the more useful thing to say.
+			this.#showProblem(
+				this.#roomDown ? this.#unreachable() : { kind: 'failed', detail: CONNECTION_LOST }
+			);
 		}, RECOVERY_LIMIT_MS);
 	}
 
@@ -501,6 +530,43 @@ export class SendController {
 			this.#answerTimer = null;
 			this.#noAnswer();
 		}, ANSWER_TIMEOUT_MS);
+	}
+
+	// --- Waiting for the Room ---
+
+	/**
+	 * Bounds the wait for the Room while there is no direct connection: nothing can move without one, and
+	 * none can be set up without the Room. A busy day won't pass before midnight, so it is said at once;
+	 * anything else gets ROOM_UNREACHABLE_LIMIT_MS to come back. An open connection doesn't need the Room,
+	 * so the transfer just goes on.
+	 */
+	#syncUnreachable(): void {
+		const stuck =
+			this.#screen === 'transfer' &&
+			this.#roomDown &&
+			!this.#peerLink?.open &&
+			this.#signaling !== null &&
+			!this.#signaling.done &&
+			isSending(this.#session?.snapshot() ?? null);
+		if (!stuck) return this.#clearTimer('unreachable');
+		if (this.#lastHealth === 'busy') return this.#showProblem(this.#unreachable());
+		if (this.#unreachableTimer !== null) return;
+		this.#unreachableTimer = setTimeout(() => {
+			this.#unreachableTimer = null;
+			this.#showProblem(this.#unreachable());
+		}, ROOM_UNREACHABLE_LIMIT_MS);
+	}
+
+	/** Why the Room can't be reached, by what /api/health said last. */
+	#unreachable(): Problem {
+		switch (this.#lastHealth) {
+			case 'busy':
+				return senderProblemForEnd({ kind: 'unavailable', health: 'busy' });
+			case 'offline':
+				return { kind: 'offline' };
+			case 'ok':
+				return { kind: 'server-unreachable' };
+		}
 	}
 
 	/** The host's page is in the room but silent. Rejoining makes it start over, once; then say so. */
@@ -617,6 +683,7 @@ export class SendController {
 		this.#screen = 'problem';
 		this.#endRecovery();
 		this.#clearTimer('answer');
+		this.#clearTimer('unreachable');
 		this.#retireLink();
 		const signaling = this.#signaling;
 		this.#signaling = null;
@@ -624,6 +691,7 @@ export class SendController {
 		this.#connection = 'idle';
 		this.#notice = null;
 		this.#roomGone = null;
+		this.#roomDown = false;
 		this.#render();
 	}
 
@@ -653,7 +721,7 @@ export class SendController {
 						connection: this.#connection,
 						hostPresent: this.#hostPresent,
 						bytesPerSecond: this.#speed.bytesPerSecond(),
-						notice: this.#notice
+						notice: noticeForView(this.#notice, this.#peerLink?.open === true)
 					})
 				);
 				return;
@@ -663,19 +731,20 @@ export class SendController {
 		}
 	}
 
-	#clearTimer(which: 'rejoin' | 'attempt' | 'deadline' | 'answer'): void {
-		const timer =
-			which === 'rejoin'
-				? this.#rejoinTimer
-				: which === 'attempt'
-					? this.#attemptTimer
-					: which === 'deadline'
-						? this.#deadline
-						: this.#answerTimer;
+	#clearTimer(which: 'rejoin' | 'attempt' | 'deadline' | 'answer' | 'unreachable'): void {
+		const timers = {
+			rejoin: this.#rejoinTimer,
+			attempt: this.#attemptTimer,
+			deadline: this.#deadline,
+			answer: this.#answerTimer,
+			unreachable: this.#unreachableTimer
+		};
+		const timer = timers[which];
 		if (timer !== null) clearTimeout(timer);
 		if (which === 'rejoin') this.#rejoinTimer = null;
 		else if (which === 'attempt') this.#attemptTimer = null;
 		else if (which === 'deadline') this.#deadline = null;
-		else this.#answerTimer = null;
+		else if (which === 'answer') this.#answerTimer = null;
+		else this.#unreachableTimer = null;
 	}
 }

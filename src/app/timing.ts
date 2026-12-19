@@ -27,6 +27,13 @@ export const DISCONNECTED_GRACE_MS = 10_000;
 export const RECOVERY_LIMIT_MS = 3 * 60_000;
 
 /**
+ * A sender with no direct connection can't get anywhere without the Room. Once its socket has been down
+ * this long, it stops waiting and says the server can't be reached (or that it's offline), with Try again,
+ * rather than showing Connecting for as long as the page stays open.
+ */
+export const ROOM_UNREACHABLE_LIMIT_MS = 3 * 60_000;
+
+/**
  * When the sender's connection dies, it first waits this long for the host's fresh hello (the host
  * restarts by itself when it notices), and only then rejoins the room to make the host start over.
  */

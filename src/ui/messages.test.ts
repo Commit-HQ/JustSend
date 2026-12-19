@@ -54,13 +54,30 @@ describe('problem messages', () => {
 	});
 
 	it('say a transfer already on the direct connection carries on while the server is away', () => {
-		expect(problemMessage({ kind: 'server-unreachable' }, 'send', 'notice').body).toContain(
+		const open: Problem = { kind: 'server-unreachable', channelOpen: true };
+		expect(problemMessage(open, 'send', 'notice').body).toContain(
 			'keep going over the direct connection'
 		);
-		expect(problemMessage({ kind: 'server-unreachable' }, 'receive', 'notice').body).toContain(
-			'The link stays open'
-		);
+		expect(problemMessage(open, 'receive', 'notice').body).toContain('The link stays open');
 		expect(problemMessage({ kind: 'server-unreachable' }, 'send').body).toContain('Try again');
+	});
+
+	it('promise nothing about files on their way when there is no direct connection', () => {
+		for (const problem of [
+			{ kind: 'server-unreachable' },
+			{ kind: 'server-unreachable', channelOpen: false }
+		] satisfies Problem[]) {
+			const send = problemMessage(problem, 'send', 'notice');
+			const receive = problemMessage(problem, 'receive', 'notice');
+			expect(send.body).not.toContain('direct connection');
+			expect(receive.body).not.toContain('direct connection');
+			expect(send.body).toBe(
+				'Sending waits until it’s back: the connection to the recipient is set up through it. JustSend keeps trying for a few minutes.'
+			);
+			expect(receive.body).toBe(
+				'Senders can’t connect until it’s back. JustSend keeps trying, and the link stays open for up to 5 minutes.'
+			);
+		}
 	});
 
 	it('don’t tell the sender the recipient closed the link when they may only have stopped', () => {

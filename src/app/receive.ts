@@ -53,6 +53,7 @@ import {
 	CONNECTION_LOST,
 	hostProblemForEnd,
 	isConnectionNotice,
+	noticeForView,
 	problemForFailure
 } from './problems';
 import {
@@ -828,7 +829,7 @@ export class ReceiveController {
 			folderName:
 				sink instanceof FolderSink ? (sink.sessionFolderName ?? (sink.folder.name || null)) : null,
 			connection: this.#connection,
-			notice: this.#notice,
+			notice: noticeForView(this.#notice, this.#link?.link.open === true),
 			earlier: this.#earlier,
 			batch: this.#batch(),
 			saved: this.#saved,
