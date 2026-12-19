@@ -120,9 +120,9 @@ export function mountReceive(actions: ReceiveActions): Mounted<ReceiveView> {
 		setText(
 			storageHint,
 			view.storage === 'folder'
-				? 'You’ll pick a folder next. Files are saved straight into it.'
+				? 'You’ll pick a folder next. Files are saved straight into a new folder inside it.'
 				: view.storage === 'browser'
-					? 'Files are kept in this browser until you save them. For large files, your browser may ask to allow more storage.'
+					? 'Files are kept in this browser while this page is open, so save the ones you want. Your browser may ask to allow persistent storage when you create the link; allowing it gives large files more room.'
 					: 'This browser can’t receive files. Try a recent version of Chrome, Edge, Firefox or Safari.'
 		);
 		storageHint.dataset.tone = unavailable ? 'problem' : '';
@@ -163,7 +163,10 @@ export function mountReceive(actions: ReceiveActions): Mounted<ReceiveView> {
 			destinationIcon.dataset.drawn = view.storage;
 			destinationIcon.replaceChildren(icon(folder ? 'folder' : 'browser'));
 		}
-		setText(destinationText, folder ? 'Saving to ' : 'Kept in this browser until you save');
+		setText(
+			destinationText,
+			folder ? 'Saving to ' : 'Kept in this browser while this page is open'
+		);
 		setText(destinationName, folder ? (view.folderName ?? 'your folder') : '');
 
 		sessionFiles.render({
