@@ -4,15 +4,38 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="color-scheme" content="dark" />
+		<meta name="theme-color" content="#07090d" />
 		<meta name="description" content="This page does not exist." />
 		<title>Not found · JustSend</title>
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 		<script type="module" src="/page.ts"></script>
 	</head>
 	<body>
-		<main>
-			<h1>Not found</h1>
-			<p>Work in progress.</p>
+		<header class="site-header">
+			<a class="wordmark" href="/">
+				<svg class="glyph" viewBox="0 0 28 16" aria-hidden="true" focusable="false">
+					<line class="glyph-beam" x1="7" y1="8" x2="21" y2="8" />
+					<circle class="glyph-you" cx="5" cy="8" r="3.25" />
+					<circle class="glyph-peer" cx="23" cy="8" r="2.75" />
+				</svg>
+				<span>JustSend</span>
+			</a>
+			<nav class="site-nav" aria-label="Site">
+				<a href="/how">How it works</a>
+			</nav>
+		</header>
+
+		<main id="main" class="page page-lost">
+			<div class="lost">
+				<div class="lost-beam" data-beam="broken" data-peer="This page"></div>
+				<p class="label">404</p>
+				<h1>This page doesn’t exist</h1>
+				<p class="lead">
+					The address may be mistyped, or the page has moved. If someone sent you a JustSend link,
+					check that you copied all of it.
+				</p>
+				<a class="btn btn-primary btn-lg" href="/">Go to JustSend</a>
+			</div>
 		</main>
 	</body>
 </html>

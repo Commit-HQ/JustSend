@@ -4,18 +4,177 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="color-scheme" content="dark" />
+		<meta name="theme-color" content="#07090d" />
 		<meta
 			name="description"
 			content="How JustSend moves files from one browser to another without storing them anywhere."
 		/>
 		<title>How it works · JustSend</title>
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+		<link rel="manifest" href="/site.webmanifest" />
 		<script type="module" src="/page.ts"></script>
 	</head>
 	<body>
-		<main>
-			<h1>How it works</h1>
-			<p>Work in progress.</p>
+		<header class="site-header">
+			<a class="wordmark" href="/">
+				<svg class="glyph" viewBox="0 0 28 16" aria-hidden="true" focusable="false">
+					<line class="glyph-beam" x1="7" y1="8" x2="21" y2="8" />
+					<circle class="glyph-you" cx="5" cy="8" r="3.25" />
+					<circle class="glyph-peer" cx="23" cy="8" r="2.75" />
+				</svg>
+				<span>JustSend</span>
+			</a>
+			<nav class="site-nav" aria-label="Site">
+				<a href="/how" aria-current="page">How it works</a>
+			</nav>
+		</header>
+
+		<main id="main" class="page">
+			<article class="prose">
+				<header class="prose-head">
+					<p class="label">How it works</p>
+					<h1>Straight from their browser to yours</h1>
+					<p class="lead">
+						JustSend moves files directly from one browser to another, end-to-end encrypted. No
+						server ever holds them. Here is what happens, and what each part protects.
+					</p>
+					<div class="prose-beam" data-beam="flowing" data-peer="Sender"></div>
+				</header>
+
+				<section aria-labelledby="link">
+					<p class="step" aria-hidden="true">01</p>
+					<h2 id="link">The link</h2>
+					<p>
+						When you press <strong>Create link</strong>, your browser makes a new key pair and a
+						random secret, and puts them into a link like this:
+					</p>
+					<figure class="anatomy">
+						<p class="anatomy-link">
+							<span class="part-quiet">justsend.app/to</span><span class="part-hash">#</span
+							><span class="part-quiet">v1.</span><span class="part-pin">pin</span
+							><span class="part-quiet">.</span><span class="part-secret">secret</span>
+						</p>
+						<figcaption class="visually-hidden">The parts of a JustSend link</figcaption>
+						<dl class="anatomy-parts">
+							<div>
+								<dt>
+									<span class="swatch swatch-hash" aria-hidden="true"></span>Everything after #
+								</dt>
+								<dd>
+									Never leaves the browser. Browsers don’t send this part of an address to any
+									server.
+								</dd>
+							</div>
+							<div>
+								<dt><span class="swatch swatch-pin" aria-hidden="true"></span>The pin</dt>
+								<dd>
+									A fingerprint of your browser’s public key. The sender’s browser checks the key it
+									receives against it, so the server can’t swap in a key of its own.
+								</dd>
+							</div>
+							<div>
+								<dt><span class="swatch swatch-secret" aria-hidden="true"></span>The secret</dt>
+								<dd>Only people who have the link can send you files.</dd>
+							</div>
+						</dl>
+					</figure>
+					<p>
+						The server only ever sees a room id, which both browsers derive from the pin and the
+						secret. That’s enough for the two browsers to find each other, and nothing more.
+					</p>
+				</section>
+
+				<section aria-labelledby="handshake">
+					<p class="step" aria-hidden="true">02</p>
+					<h2 id="handshake">The handshake</h2>
+					<p>
+						When the sender presses <strong>Send</strong>, the two browsers meet in that room and
+						agree on a key with a post-quantum handshake: HPKE with X-Wing, which combines
+						ML-KEM-768 with X25519. Post-quantum means it is designed to hold up even against future
+						quantum computers.
+					</p>
+					<p>
+						The handshake mixes in the link’s secret and a fresh random nonce, and both sides
+						confirm they arrived at the same key before a single file moves.
+					</p>
+				</section>
+
+				<section aria-labelledby="files">
+					<p class="step" aria-hidden="true">03</p>
+					<h2 id="files">The files</h2>
+					<p>
+						Files are encrypted in chunks with AES-256-GCM. Each chunk is checked as it arrives, so
+						tampering, reordering and a missing end are all detected. They travel over a direct
+						WebRTC connection between the two browsers, not through any server.
+					</p>
+					<p>
+						On Chrome and Edge, they’re written straight into a new folder inside the one you
+						picked. On Firefox and Safari, they’re kept in the browser’s private storage until you
+						press <strong>Save</strong>.
+					</p>
+				</section>
+
+				<section aria-labelledby="delivered">
+					<p class="step" aria-hidden="true">04</p>
+					<h2 id="delivered">Delivered means delivered</h2>
+					<p>
+						The receiving browser confirms what it has written to disk, and the sender’s page says
+						<strong>Delivered</strong> only once everything is confirmed. If the connection drops,
+						the transfer picks up where it stopped, as long as both pages stay open.
+					</p>
+				</section>
+
+				<section aria-labelledby="cant-connect">
+					<p class="step" aria-hidden="true">05</p>
+					<h2 id="cant-connect">When it can’t connect</h2>
+					<p>
+						Some pairs of networks can’t connect directly, for example some office networks and
+						mobile carriers. JustSend has no relay yet, so when that happens both pages say so
+						plainly. Try another network on either side, for example a phone hotspot.
+					</p>
+				</section>
+
+				<section class="limits" aria-labelledby="limits">
+					<p class="step" aria-hidden="true">06</p>
+					<h2 id="limits">What you’re trusting</h2>
+					<ul class="limit-list">
+						<li>
+							<span data-icon="server"></span>
+							<p>
+								Whoever runs the site serves its JavaScript, so you’re trusting the site’s operator.
+								That’s why the code is open source and every page shows the exact version it runs,
+								at the bottom.
+							</p>
+						</li>
+						<li>
+							<span data-icon="eye"></span>
+							<p>
+								A direct connection shows each side’s IP address to the other, and only after the
+								handshake, so only to someone who holds the link.
+							</p>
+						</li>
+						<li>
+							<span data-icon="key"></span>
+							<p>
+								Anyone who gets the link can send you files while it’s open. Share it privately, and
+								close it when you’re done.
+							</p>
+						</li>
+						<li>
+							<span data-icon="nodes"></span>
+							<p>Some network pairs can’t connect directly, and there is no relay yet.</p>
+						</li>
+					</ul>
+				</section>
+
+				<div class="prose-foot">
+					<a class="btn btn-secondary" href="https://github.com/Commit-HQ/JustSend" rel="noopener"
+						>Read the code</a
+					>
+					<a class="btn btn-ghost" href="/privacy">Privacy</a>
+				</div>
+			</article>
 		</main>
 	</body>
 </html>
