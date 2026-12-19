@@ -2,7 +2,17 @@
 // the production build with no ICE servers, so they connect over host candidates.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { basename } from 'node:path';
+import { finished } from 'node:stream/promises';
+import {
+	expect,
+	type Browser,
+	type BrowserContext,
+	type Page,
+	type PlaywrightWorkerArgs,
+	type TestInfo
+} from '@playwright/test';
 import { sanitizeName } from '../../src/files/names';
 
 export const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -159,4 +169,44 @@ export async function folderHashes(host: Page): Promise<Record<string, string>> 
 		}
 		return out;
 	});
+}
+
+/**
+ * A second browser of the project's engine, launched with the project's own options. Two contexts in one
+ * browser share its process and its network thread, which caps a transfer at a third of what two
+ * browsers manage; two processes are closer to two computers.
+ */
+export async function anotherBrowser(
+	playwright: PlaywrightWorkerArgs['playwright'],
+	testInfo: TestInfo
+): Promise<Browser> {
+	const use = testInfo.project.use;
+	return playwright[use.browserName ?? 'chromium'].launch(use.launchOptions);
+}
+
+/** A file of random bytes on disk, written a mebibyte at a time. Inputs over 50 MB must be paths. */
+export async function writeRandomFile(path: string, size: number): Promise<void> {
+	const out = createWriteStream(path);
+	for (let written = 0; written < size;) {
+		const chunk = randomBytes(Math.min(1024 * 1024, size - written));
+		written += chunk.length;
+		if (!out.write(chunk)) await new Promise<void>((resolve) => out.once('drain', () => resolve()));
+	}
+	out.end();
+	await finished(out);
+}
+
+/** SHA-256 of a file on disk, read as a stream. */
+export async function hashFile(path: string): Promise<string> {
+	const hash = createHash('sha256');
+	for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+	return hash.digest('hex');
+}
+
+/** What each file on disk is stored as by the host, and its hash. */
+export async function expectedFileHashes(paths: string[]): Promise<Record<string, string>> {
+	const entries = await Promise.all(
+		paths.map(async (path) => [sanitizeName(basename(path)), await hashFile(path)] as const)
+	);
+	return Object.fromEntries(entries);
 }
