@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fromBase64Url, toBase64Url } from './encoding';
 import { CoreError } from './errors';
 import { MAX_ROOM_DATA_CHARS, MAX_SIGNAL_PAYLOAD_BYTES } from './limits';
-import { handshake } from './testing';
+import { handshake, flipBit } from './testing';
 
 const text = (s: string) => new TextEncoder().encode(s);
 
@@ -54,7 +54,7 @@ describe('sealed signaling', () => {
 		if (!bytes.ok) throw new Error();
 		for (let i = 0; i < bytes.bytes.length; i++) {
 			const copy = bytes.bytes.slice();
-			copy[i] ^= 0x80;
+			flipBit(copy, i, 0x80);
 			const code = await codeOf(host.signal.open(toBase64Url(copy)));
 			expect(code, `byte ${i}`).not.toBe('ok');
 		}

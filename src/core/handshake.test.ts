@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { flipBit } from './testing';
 import { fromBase64Url, randomBytes, toBase64Url } from './encoding';
 import { CoreError } from './errors';
 import { createHostIdentity, HostHandshake, SenderHandshake } from './handshake';
@@ -80,7 +81,7 @@ describe('the handshake', () => {
 			'pin-mismatch'
 		);
 		// Same for a hello whose key was altered in transit.
-		const hello = mutate(new HostHandshake(identity).hello(), (b) => (b[100] ^= 1));
+		const hello = mutate(new HostHandshake(identity).hello(), (b) => flipBit(b, 100, 1));
 		expect(await codeOf(sender.receiveHello(hello))).toBe('pin-mismatch');
 	});
 
@@ -108,10 +109,10 @@ describe('the handshake', () => {
 
 	it('rejects a tampered enc, confirmation, flag or extension without saying more', async () => {
 		for (const change of [
-			(b: Uint8Array) => (b[40] ^= 1), // enc, ML-KEM part
-			(b: Uint8Array) => (b[1150] ^= 1), // enc, X25519 part
-			(b: Uint8Array) => (b[b.length - 1] ^= 1), // confirmation
-			(b: Uint8Array) => (b[3] ^= 1) // flags
+			(b: Uint8Array) => flipBit(b, 40, 1), // enc, ML-KEM part
+			(b: Uint8Array) => flipBit(b, 1150, 1), // enc, X25519 part
+			(b: Uint8Array) => flipBit(b, b.length - 1, 1), // confirmation
+			(b: Uint8Array) => flipBit(b, 3, 1) // flags
 		]) {
 			const host = new HostHandshake(identity);
 			const sender = new SenderHandshake(identity.link);
@@ -125,7 +126,7 @@ describe('the handshake', () => {
 			const host = new HostHandshake(identity);
 			const sender = new SenderHandshake(identity.link);
 			const hello = host.hello();
-			const init = await sender.receiveHello(mutate(hello, (b) => (b[offset] ^= 1)));
+			const init = await sender.receiveHello(mutate(hello, (b) => flipBit(b, offset, 1)));
 			expect(['stale-handshake', 'confirmation-failed']).toContain(
 				await codeOf(host.receiveInit(init))
 			);
@@ -136,7 +137,7 @@ describe('the handshake', () => {
 		const host = new HostHandshake(identity);
 		const sender = new SenderHandshake(identity.link);
 		const { accept } = await host.receiveInit(await sender.receiveHello(host.hello()));
-		expect(await codeOf(sender.receiveAccept(mutate(accept, (b) => (b[5] ^= 1))))).toBe(
+		expect(await codeOf(sender.receiveAccept(mutate(accept, (b) => flipBit(b, 5, 1))))).toBe(
 			'confirmation-failed'
 		);
 		// A forged accept doesn't stop the real one from working.
