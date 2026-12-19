@@ -1,0 +1,358 @@
+/* The beam: "you ◉────◉ them". Every state reads without motion too: with prefers-reduced-motion all
+   animation is off and the states differ by light, line and shape alone (a dashed line while waiting, a
+   lit line with an arrow while flowing, a gap when broken, a calm solid line when done). Motion only uses
+   transform and opacity. --beam-period (set from the speed) is the time between pulses. */
+
+.beam {
+	--beam-period: 1.6s;
+	--dot: 0.875rem;
+	--node-width: 4.75rem;
+	--lit: var(--accent);
+	display: grid;
+	grid-template-columns: var(--node-width) minmax(0, 1fr) var(--node-width);
+	align-items: start;
+	inline-size: 100%;
+}
+
+.beam-node {
+	display: grid;
+	justify-items: center;
+	gap: 0.75rem;
+}
+
+.beam-dot {
+	position: relative;
+	inline-size: var(--dot);
+	block-size: var(--dot);
+	border: 1.5px solid var(--line-3);
+	border-radius: 50%;
+	background: var(--bg);
+	transition:
+		background-color 0.4s,
+		border-color 0.4s,
+		box-shadow 0.4s;
+
+	/* The halo that breathes while waiting. */
+	&::after {
+		content: '';
+		position: absolute;
+		inset: -0.5rem;
+		border: 1px solid var(--accent-a40);
+		border-radius: 50%;
+		opacity: 0;
+	}
+}
+
+.beam-label {
+	font-family: var(--font-mono);
+	font-size: 0.6875rem;
+	font-weight: 500;
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	color: var(--text-3);
+	transition: color 0.4s;
+}
+
+/* The track runs from just after one dot to just before the other. */
+.beam-track {
+	position: relative;
+	block-size: var(--dot);
+	margin-inline: calc((var(--dot) - var(--node-width)) / 2 + 0.5rem);
+	container-type: inline-size;
+	overflow: hidden;
+}
+
+.beam-line {
+	position: absolute;
+	inset-block-start: calc(50% - 0.5px);
+	inline-size: 50%;
+	block-size: 1px;
+	background: var(--line-3);
+	transition:
+		transform 0.6s var(--ease-out),
+		opacity 0.4s;
+
+	&[data-half='you'] {
+		inset-inline-start: 0;
+		transform-origin: left center;
+	}
+
+	&[data-half='peer'] {
+		inset-inline-end: 0;
+		transform-origin: right center;
+	}
+}
+
+.beam-shimmer {
+	position: absolute;
+	inset-block-start: calc(50% - 0.5px);
+	inset-inline-start: 0;
+	inline-size: 45cqi;
+	block-size: 1px;
+	background: linear-gradient(90deg, transparent, var(--accent), transparent);
+	opacity: 0;
+}
+
+.beam-pulse {
+	position: absolute;
+	inset-block-start: calc(50% - 1px);
+	inset-inline-start: 0;
+	inline-size: 3.5rem;
+	block-size: 2px;
+	border-radius: 2px;
+	background: linear-gradient(90deg, transparent, var(--accent) 75%, var(--accent-hi));
+	box-shadow: 0 0 10px var(--accent-a40);
+	opacity: 0;
+}
+
+[data-direction='in'] .beam-pulse {
+	background: linear-gradient(270deg, transparent, var(--accent) 75%, var(--accent-hi));
+}
+
+/* The direction, drawn: shown when the pulses can't move. */
+.beam-arrow {
+	position: absolute;
+	inset-block-start: 50%;
+	inset-inline-start: 50%;
+	inline-size: 0.5rem;
+	block-size: 0.5rem;
+	border-block-start: 1.5px solid var(--accent);
+	border-inline-end: 1.5px solid var(--accent);
+	translate: -60% -50%;
+	rotate: 45deg;
+	opacity: 0;
+}
+
+[data-direction='in'] .beam-arrow {
+	translate: -40% -50%;
+	rotate: -135deg;
+}
+
+/* Waiting: you are here and lit; the other side isn't yet. The line is only dashed. */
+.beam[data-state='waiting'] {
+	& [data-node='you'] .beam-dot {
+		border-color: var(--lit);
+		background: var(--lit);
+		box-shadow: 0 0 12px var(--accent-a40);
+	}
+
+	& [data-node='you'] .beam-dot::after {
+		opacity: 0.5;
+	}
+
+	& [data-node='you'] .beam-label {
+		color: var(--text-2);
+	}
+
+	& .beam-line {
+		background: repeating-linear-gradient(90deg, var(--line-3) 0 3px, transparent 3px 8px);
+	}
+}
+
+/* Handshake: the other side answers; light runs back and forth along the line. */
+.beam[data-state='handshake'] {
+	& .beam-dot {
+		border-color: var(--lit);
+	}
+
+	& [data-node='you'] .beam-dot {
+		background: var(--lit);
+		box-shadow: 0 0 12px var(--accent-a40);
+	}
+
+	& [data-node='peer'] .beam-dot {
+		background: var(--accent-a24);
+	}
+
+	& .beam-label {
+		color: var(--text-2);
+	}
+
+	& .beam-shimmer {
+		opacity: 0.9;
+		translate: 27.5cqi 0;
+	}
+}
+
+/* Flowing: both sides lit, pulses travel in the direction of the files. */
+.beam[data-state='flowing'] {
+	& .beam-dot {
+		border-color: var(--lit);
+		background: var(--lit);
+		box-shadow: 0 0 12px var(--accent-a40);
+	}
+
+	& .beam-label {
+		color: var(--text-2);
+	}
+
+	& .beam-line {
+		background: var(--accent-a40);
+	}
+
+	& .beam-arrow {
+		opacity: 1;
+	}
+}
+
+/* Stalled: reconnecting. The light dims, the line breaks into dashes, the far side flickers. */
+.beam[data-state='stalled'] {
+	& [data-node='you'] .beam-dot {
+		border-color: var(--lit);
+		background: var(--accent-a40);
+	}
+
+	& [data-node='peer'] .beam-dot {
+		border-color: var(--warm-a60);
+	}
+
+	& .beam-line {
+		background: repeating-linear-gradient(90deg, var(--accent-a24) 0 3px, transparent 3px 8px);
+	}
+
+	& .beam-pulse {
+		background: var(--accent-a24);
+		box-shadow: none;
+	}
+}
+
+/* Broken: the line pulls apart in the middle. Nothing is live, so nothing is lit. */
+.beam[data-state='broken'] {
+	& [data-node='you'] .beam-dot {
+		border-color: var(--text-3);
+		background: var(--text-3);
+	}
+
+	& [data-node='peer'] .beam-dot {
+		border-color: var(--warm-a60);
+		border-style: dashed;
+	}
+
+	& .beam-line {
+		background: var(--warm-a60);
+		transform: scaleX(0.78);
+	}
+}
+
+/* Done: a calm, solid line, and both sides at rest. */
+.beam[data-state='done'] {
+	& .beam-dot {
+		border-color: var(--calm);
+		background: var(--calm);
+	}
+
+	& .beam-label {
+		color: var(--text-2);
+	}
+
+	& .beam-line {
+		background: rgb(196 206 221 / 0.55);
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.beam[data-state='waiting'] [data-node='you'] .beam-dot::after {
+		animation: breathe 4s var(--ease-in-out) infinite;
+	}
+
+	.beam[data-state='handshake'] {
+		& .beam-shimmer {
+			animation: shimmer 1.6s var(--ease-in-out) infinite alternate;
+		}
+
+		& [data-node='peer'] .beam-dot {
+			animation: answer 1.6s var(--ease-in-out) infinite alternate;
+		}
+	}
+
+	/* With motion, the pulses show the direction; the drawn arrow steps aside. */
+	.beam[data-state='flowing'] .beam-arrow,
+	.beam[data-state='stalled'] .beam-arrow {
+		opacity: 0;
+	}
+
+	.beam[data-state='flowing'] .beam-pulse,
+	.beam[data-state='stalled'] .beam-pulse {
+		animation: pulse var(--beam-period) linear infinite;
+
+		&:nth-of-type(2) {
+			animation-delay: calc(var(--beam-period) / -3);
+		}
+
+		&:nth-of-type(3) {
+			animation-delay: calc(var(--beam-period) / -1.5);
+		}
+	}
+
+	.beam[data-direction='in'] .beam-pulse {
+		animation-direction: reverse;
+	}
+
+	.beam[data-state='stalled'] {
+		& .beam-pulse {
+			animation-play-state: paused;
+		}
+
+		& [data-node='peer'] .beam-dot {
+			animation: flicker 1.4s var(--ease-in-out) infinite alternate;
+		}
+	}
+}
+
+@keyframes breathe {
+	0% {
+		opacity: 0;
+		scale: 0.6;
+	}
+	45% {
+		opacity: 0.7;
+	}
+	100% {
+		opacity: 0;
+		scale: 1.6;
+	}
+}
+
+@keyframes shimmer {
+	from {
+		translate: -45cqi 0;
+	}
+	to {
+		translate: 100cqi 0;
+	}
+}
+
+@keyframes answer {
+	from {
+		opacity: 0.45;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+@keyframes flicker {
+	from {
+		opacity: 1;
+	}
+	to {
+		opacity: 0.3;
+	}
+}
+
+@keyframes pulse {
+	0% {
+		translate: -3.5rem 0;
+		opacity: 0;
+	}
+	12% {
+		opacity: 1;
+	}
+	88% {
+		opacity: 1;
+	}
+	100% {
+		translate: 100cqi 0;
+		opacity: 0;
+	}
+}
