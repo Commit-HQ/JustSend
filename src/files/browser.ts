@@ -138,8 +138,9 @@ export class BrowserSink implements Sink {
 	}
 
 	/**
-	 * Deletes the session's files and folder, stops the Worker and releases the lock. Call it when the
-	 * person starts a new link, before opening the next sink.
+	 * Deletes the session's files and folder, stops the Worker and releases the lock. The receive page
+	 * never calls it: a new link keeps the same sink, so files not yet saved stay saveable, and what a
+	 * closed tab leaves behind is deleted by the next purge.
 	 */
 	async dispose(): Promise<void> {
 		if (this.#disposed) return;

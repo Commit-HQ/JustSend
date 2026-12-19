@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>Ask anyone for files. They arrive straight on your computer.</strong><br>
-  End-to-end encrypted, peer-to-peer, and never stored anywhere. Free and open source.
+  End-to-end encrypted, peer-to-peer, and never stored on a server. Free and open source.
 </p>
 
 <p align="center">
@@ -13,19 +13,55 @@
 
 ---
 
-> **Work in progress.** JustSend is being built. The sections marked _unfinished_ describe where it's going, not what exists yet.
+JustSend is a web app for receiving files from someone else. You make a link and send it to whoever has the files: a colleague with a large, sensitive archive, a client with their documents, a friend with holiday photos. They open it, choose the files, and the files go straight from their browser to yours over a direct WebRTC connection, encrypted end to end with keys from a post-quantum handshake. Nothing to install and no account for either of you. The server only introduces the two browsers to each other, and never sees the files, their names or their sizes.
 
-You open JustSend, press **Create link**, and send the link to whoever has the files: a colleague with a large, sensitive archive, a client with their documents, a friend with holiday photos. They open it, choose the files, and the files stream from their browser into a folder on your computer. Nothing to install and no account for either of you, and no copy of the files anywhere in between.
+## How it works
 
-## What it does
+1. **You press Create link** on the start page and send the link however you like.
+2. **They open the link, pick files and press Send.** Nothing connects until they do, so link previews in chat apps don't take the link.
+3. **The files arrive.** In Chrome and Edge they're written straight into a new folder inside one you picked. In Firefox and Safari they're kept in the browser's storage, and you press Save to put them in your downloads. Their page says Delivered only once your browser has confirmed every file is written.
 
-_Unfinished._
+If the connection drops, the transfer picks up where it stopped, as long as both pages stay open and it comes back within three minutes. The link stays open for more files until you close it. The site's How it works page and [the protocol](docs/protocol.md) have the details.
 
-- **Receiver first.** The person who wants the files makes the link, so the files go exactly where they asked for them, and nowhere else.
-- **Straight from browser to browser.** The files travel over a direct WebRTC connection between the two computers. The server only introduces the two browsers to each other.
-- **End-to-end encrypted, with post-quantum keys.** The link carries the key material; everything the server forwards is either public or encrypted. The protocol and its threat model will be in [docs/protocol.md](docs/protocol.md).
-- **Large files.** The files are written to disk as they arrive, not held in memory.
-- **Nothing kept.** No accounts, no uploads, no storage, no logs. When the transfer ends, the link ends with it.
+## Why it can't cost money
+
+The files never touch Cloudflare, so the only server work is the pages and a few small messages per transfer. JustSend runs on Cloudflare's Workers Free plan, in a dedicated account with no card on file, where going over a daily limit refuses requests until 00:00 UTC instead of billing them. There is no TURN relay, because Cloudflare's TURN needs a card and has no spending cap. The worst a busy day or abuse can do is make JustSend "busy today". [docs/decisions.md](docs/decisions.md#hosting-free-and-unable-to-cost-money) has the numbers.
+
+## Security, in brief
+
+- **End to end.** The keys come from HPKE with X-Wing (ML-KEM-768 + X25519), which stays secure as long as either holds. Files are encrypted with AES-256-GCM, chunk by chunk, and every chunk is checked before it's written. The messages that set up the connection are sealed with keys from the same handshake. WebRTC's own encryption underneath isn't post-quantum, but the files are already encrypted inside it.
+- **The server can't get in the middle.** The link carries a fingerprint of the host's key and a secret, after the `#`, which browsers never send to a server. The server sees only a room id derived from them.
+- **What you still trust, and what's still visible:**
+  - **Whoever operates the site serves the JavaScript.** A modified page could leak keys and files, and no protocol can prevent that. The code is open source and every page names the commit it was built from; running your own copy removes the trust.
+  - **A direct connection shows each side's IP address to the other**, and only after the handshake, so only to someone who holds the link.
+  - **In production, WebRTC asks Cloudflare's public STUN server for your public address** (`ICE_SERVERS` in [`wrangler.jsonc`](wrangler.jsonc)), so that server sees your IP address.
+  - **The signaling server sees metadata:** both IP addresses, when they connect, the room id, and the timing and sizes of the setup messages.
+  - **Anyone who gets the link can send you files** while it's open. Share it privately.
+
+The full threat model is in [docs/protocol.md §16](docs/protocol.md#16-threat-model), and how to report a vulnerability in [SECURITY.md](SECURITY.md).
+
+## Browser support
+
+Any recent browser with WebRTC can send. Where received files go depends on the receiving browser, and is decided by feature detection, not by browser name:
+
+| Receiving browser                                            | Where files go                                                 |
+| ------------------------------------------------------------ | -------------------------------------------------------------- |
+| Chrome, Edge, Opera (desktop)                                | Straight into a new folder inside a folder you pick            |
+| Firefox                                                      | The browser's private storage, then **Save** to your downloads |
+| Safari (macOS, iOS)                                          | The browser's private storage, then **Save** to your downloads |
+| Brave, and other Chromium browsers without the folder picker | The browser's private storage, then **Save** to your downloads |
+| Private windows (Firefox, Safari)                            | Can't receive: the page asks for a normal window               |
+
+A browser that has `showDirectoryPicker` uses a folder. One that doesn't, but can write to the origin private file system from a Worker, uses browser storage. Firefox may ask to allow persistent storage when you press Create link; allowing it gives large files more room.
+
+Files in browser storage stay there while the page is open, saved or not. **Clear** deletes them at once. Once the page is closed or reloaded, files you didn't save can't be saved anymore, and JustSend deletes them the next time you open its start page in that browser.
+
+## Limits
+
+- **No relay.** Without one, some pairs of networks can't connect directly: by an industry rule of thumb roughly 10–20% of pairs, not measured for JustSend. Both pages say so plainly. The send page reports the outcome to an anonymous daily counter (`/api/stats`), so it will be measured.
+- **One sender at a time.** While one sender's page is connected to a link, anyone else who presses Send is told someone else is sending.
+- **A link lasts 24 hours.** It ends sooner when the host closes it, or closes or reloads the page: the link's keys live only in that page.
+- **Up to 1,000 files per batch,** each name up to 1,024 bytes of UTF-8. The protocol sets no practical size limit: the receiver's free space does. In browser storage, a batch must fit the browser's quota for the site; Firefox allows much more once persistent storage is allowed.
 
 ## Run it locally
 
@@ -36,36 +72,44 @@ npm ci
 npm run dev
 ```
 
-Open the address Vite prints. The pages, the Worker and its Durable Objects all run in that one dev server. To try the production build the way Cloudflare serves it, with its security headers:
+Open the address Vite prints, `http://localhost:5173` by default. The pages, the Worker and its Durable Objects all run in that one dev server. Press **Create link** in one window, then open the link in a second window, of the same browser or another, to send yourself files. Local development hands the browsers no STUN server, so nothing reaches out to Cloudflare, and two windows on one machine connect over local addresses.
+
+To try the production build the way Cloudflare serves it, with its security headers:
 
 ```sh
 npm run build
 npm run preview
 ```
 
-`npm run validate` runs every check that CI runs, and `npm run test:e2e` runs the browser tests.
+It serves at `http://localhost:8787`.
+
+## Tests
+
+```sh
+npm run validate
+npm run test:e2e
+```
+
+`npm run validate` runs every check CI runs: types, formatting, the unit tests (in Node, in Chromium, Firefox and WebKit, and in the Workers runtime), the build, and a deploy dry run. The browser unit tests need `npx playwright install chromium firefox webkit` once. `npm run test:e2e` builds the site and runs the end-to-end tests in Chromium against `npm run preview`, on port 4173, or `E2E_PORT` if set.
+
+## Deploy
+
+[docs/hosting.md](docs/hosting.md) walks through deploying your own copy to a free Cloudflare account that can never be charged, and what never to switch on.
 
 ## Built small on purpose
 
-Plain TypeScript and hand-written CSS, with no UI framework, built by [Vite](https://vite.dev). The browser does the work: WebCrypto and [HPKE](https://github.com/dajiaji/hpke-js) with the X-Wing post-quantum KEM for the encryption, WebRTC for the transfer, and the File System Access API for writing into a folder. A small Cloudflare Worker with Durable Objects passes the few messages the two browsers need to find each other. The only bundled assets are the [Geist](https://vercel.com/font) fonts, served from the site itself.
-
-## Host it
-
-_Unfinished._ JustSend runs on Cloudflare's free plan, and is built so it can never cost money: the files never pass through Cloudflare, and the free plan refuses requests past its limits instead of billing them. [docs/hosting.md](docs/hosting.md) will walk through deploying your own copy, and [docs/decisions.md](docs/decisions.md) explains why it's safe to.
-
-## Privacy, honestly
-
-_Unfinished._ JustSend has no accounts, cookies, analytics or storage. The server sees that two browsers met in a room and how many messages they passed, never who they are, what the files are called, how big they are, or what's in them. It keeps one anonymous number a day: how many pairs of browsers could and couldn't connect directly. The site's privacy page will say the same, and describe the code as it is.
+Plain TypeScript and hand-written CSS, with no UI framework, built by [Vite](https://vite.dev). The browser does the work: WebCrypto and [HPKE](https://github.com/dajiaji/hpke-js) with the X-Wing post-quantum KEM for the encryption, WebRTC for the transfer, and the File System Access API or the origin private file system for storage. A small Cloudflare Worker with Durable Objects passes the few messages the two browsers need to find each other. The only bundled assets are the [Geist](https://vercel.com/font) fonts, served from the site itself. How it's built is in the [architecture notes](docs/architecture.md).
 
 ## Contributing
 
 Pull requests, ideas and bug reports are all welcome.
 
-- Run `npm run validate` before opening a pull request. CI runs the same checks, plus the browser tests, and never deploys.
+- Run `npm run validate` before opening a pull request. CI runs the same checks, plus the end-to-end tests, and never deploys.
 - Text goes into the page with `textContent`, never as HTML: the CSP enforces Trusted Types, and a test fails on HTML sinks. Module Workers start through `startWorker` in `src/workers/`, the only code allowed to make a script address.
-- Bundling a new asset or library? Add its license to the third-party notices.
+- A change to the wire protocol changes [docs/protocol.md](docs/protocol.md) and its test vectors with it. A change to signaling changes `worker/`, `src/net/` and [docs/signaling.md](docs/signaling.md) together.
+- Bundling a new asset or library? Check that its license allows it, and keep its license with it.
 
-How it's built is in the [architecture notes](docs/architecture.md), and the reasons behind it in the [decisions](docs/decisions.md). Security issues go to the address in [SECURITY.md](SECURITY.md), not to public issues.
+The reasons behind the design are in the [decisions](docs/decisions.md). Security issues go to the address in [SECURITY.md](SECURITY.md), not to public issues.
 
 ## Made by Commit
 
@@ -73,4 +117,4 @@ How it's built is in the [architecture notes](docs/architecture.md), and the rea
 
 ## License
 
-[GNU AGPL v3.0](LICENSE). Bundled fonts and libraries keep their own licenses.
+[GNU AGPL v3.0](LICENSE). The bundled Geist fonts and the HPKE libraries keep their own licenses.

@@ -1,4 +1,4 @@
-// An in-memory Transport pair with injectable faults, for tests of the sessions (and of the app later).
+// An in-memory Transport pair with injectable faults, for the session tests and the app's view tests.
 import type { Transport, TransportHandlers } from '../transport';
 
 export type Direction = 'a-to-b' | 'b-to-a';

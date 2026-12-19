@@ -50,16 +50,13 @@ export class FolderPickError extends Error {
 }
 
 /**
- * What the UI can say before the picker opens. Chrome refuses the home folder, the roots of Downloads,
- * Desktop and Documents, and system and app folders. It then explains and reopens the picker by itself,
- * so the page never sees the refusal, only a folder or a cancel.
- */
-export const FOLDER_HINT = 'Choose or create a folder inside Downloads, for example JustSend.';
-
-/**
  * Opens the folder picker and resolves with a sink for the chosen folder, or null if the person
  * cancelled. Call it directly in a click handler: the picker is opened synchronously, before anything
  * is awaited, because browsers open it only during the click. Rejects with a FolderPickError otherwise.
+ *
+ * Chrome refuses the home folder, the roots of Downloads, Desktop and Documents, and system and app
+ * folders. It explains and reopens the picker by itself, so the page never sees the refusal, only a
+ * folder or a cancel.
  */
 export function pickFolderSink(): Promise<FolderSink | null> {
 	const picker = (window as PickerWindow).showDirectoryPicker;

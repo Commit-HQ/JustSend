@@ -4,7 +4,8 @@
 // - Firefox: the smaller of 10% of the disk and 10 GiB (its limit for a whole site), unless the person
 //   granted persistent storage, which allows half the disk, up to 8 TiB. Hence persist() in browser.ts.
 // - Safari (macOS 14, iOS 17 and later): about 60% of the disk per origin, 80% for all sites together.
-//   Safari also deletes a site's storage after 7 days of use without a visit; the purge gets there first.
+//   Safari also deletes a site's storage after 7 days of use without a visit, so leftovers go even if
+//   JustSend is never opened again.
 // - Chromium: 60% of the disk, persistent or not.
 // navigator.storage.estimate() reports these numbers, rounded or padded, so the check keeps a margin.
 import type { BatchCheck } from '../core/sink';

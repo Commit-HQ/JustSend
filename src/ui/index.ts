@@ -48,8 +48,14 @@ export function mountFooter(): void {
 	document.body.append(footer);
 }
 
-/** The plain pages: icons and illustrations in their HTML. */
+/**
+ * The plain pages: icons and illustrations in their HTML, and this site's own address wherever the HTML
+ * marks one with `data-site-host` (its text is only a neutral stand-in).
+ */
 export function hydratePage(): void {
 	hydrateIcons(document);
 	hydrateBeams(document);
+	for (const element of document.querySelectorAll('[data-site-host]')) {
+		element.textContent = location.host;
+	}
 }

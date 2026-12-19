@@ -1,4 +1,4 @@
-// Runs real handshakes in memory, so session tests (and the integration tests later) use real keys.
+// Runs real handshakes in memory, so the session tests and the app's view tests use real keys.
 import {
 	createHostIdentity,
 	HostHandshake,

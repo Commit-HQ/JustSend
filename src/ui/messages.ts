@@ -66,7 +66,7 @@ export function problemMessage(
 		case 'link-ended': {
 			const message: Message = {
 				title: 'This link has ended',
-				body: 'The person who made it has closed it. Ask them for a new one.'
+				body: 'The person who made it has closed it or left the page. Ask them for a new one.'
 			};
 			if (problem.detail) message.detail = problem.detail;
 			return message;
@@ -203,7 +203,7 @@ export function receiveStatus(
 				body:
 					storage === 'folder'
 						? `Saved in ${folderName ?? 'the folder you picked'}. The link stays open for more.`
-						: `${plural(fileCount, 'file is', 'files are')} kept in this browser until you save them.`
+						: `${plural(fileCount, 'file is', 'files are')} kept in this browser while this page is open. Save the ones you want to keep.`
 			};
 	}
 }

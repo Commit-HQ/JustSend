@@ -47,15 +47,15 @@
 						<li><span data-icon="lock"></span>The secret part of your link, after the #</li>
 					</ul>
 					<p>
-						Nothing is stored. There are no cookies, no analytics and no tracking, and the pages
-						load nothing from other sites, not even fonts.
+						There are no cookies, no analytics and no tracking, and the pages load nothing from
+						other sites, not even fonts.
 					</p>
 				</section>
 
 				<section aria-labelledby="sees">
 					<h2 id="sees">What the server does see</h2>
 					<ul class="ledger">
-						<li><span data-icon="eye"></span>That a room exists</li>
+						<li><span data-icon="eye"></span>A room id, and that the room exists</li>
 						<li><span data-icon="eye"></span>When the two browsers connect to it</li>
 						<li>
 							<span data-icon="eye"></span>Their IP addresses while they’re connected, like any
@@ -66,14 +66,57 @@
 							between them
 						</li>
 						<li>
-							<span data-icon="eye"></span>Anonymous daily counts of how often direct connections
-							succeed or fail
+							<span data-icon="eye"></span>Whether the direct connection worked, which it adds to an
+							anonymous daily count
 						</li>
 					</ul>
 					<p>
 						The room is how the two browsers find each other. Its id is derived from the link, but
-						it isn’t the link: the part after the # never reaches the server. The daily counts tell
-						us whether JustSend works for most people; they say nothing about who.
+						it isn’t the link: the part after the # never reaches the server. The setup messages are
+						the handshake, which shows only your browser’s public key, and connection details sealed
+						with keys only the two browsers have. The list of files travels only over the encrypted
+						direct connection. The daily counts tell us whether JustSend works for most people; they
+						say nothing about who.
+					</p>
+				</section>
+
+				<section aria-labelledby="keeps">
+					<h2 id="keeps">What the server keeps</h2>
+					<p>
+						While a link is open, its room keeps hashes of random codes that only the two pages
+						know, so each can take its place back after a network blip, and when the link was made
+						and when it ends. All of that is deleted when the link ends. The daily counts are kept
+						for 30 days, and are only a date and two numbers.
+					</p>
+					<p>
+						Logs and traces are turned off for JustSend’s server, so it keeps no record of who
+						connected to which room. Cloudflare, which hosts it, handles your IP address to deliver
+						the pages and messages, as any host does.
+					</p>
+				</section>
+
+				<section aria-labelledby="stun">
+					<h2 id="stun">Finding a direct path</h2>
+					<p>
+						To connect the two browsers directly, your browser asks Cloudflare’s public STUN server
+						(stun.cloudflare.com) for your public IP address. That server sees your IP address, as
+						any site you visit does, but nothing about your files or your link. It isn’t something
+						the pages load: it’s part of how WebRTC connects.
+					</p>
+				</section>
+
+				<section aria-labelledby="device">
+					<h2 id="device">On your computer</h2>
+					<p>
+						In browsers that let a page write into a folder you pick, such as Chrome and Edge, files
+						go straight into a new folder inside it, and JustSend never deletes them.
+					</p>
+					<p>
+						In other browsers, such as Firefox and Safari, files are kept in the browser’s private
+						storage while the page is open, saved or not. <strong>Save</strong> puts a copy in your
+						downloads, and <strong>Clear</strong> deletes them from the browser at once. Once you
+						close or reload the page, the files left there can’t be saved anymore, and JustSend
+						deletes them the next time you open its start page in that browser.
 					</p>
 				</section>
 

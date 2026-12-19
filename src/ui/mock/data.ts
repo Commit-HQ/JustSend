@@ -17,8 +17,8 @@ export const HOSTILE_FILES: readonly Omit<FileRow, 'confirmed' | 'state'>[] = [
 	{ id: 'f8', name: 'notes \u2067مسودة\u2069 draft\u200B.txt', size: 3_200 }
 ];
 
-export const LINK =
-	'https://justsend.app/to#v1.k7QmZr2xPvN4aT8wYhB3cLd9.Fq5sJ0eU6gHn1VbR8oWiX2yTzM4pKcAa';
+/** A link of the real shape (a 43-character pin, a 22-character secret) on the site the mock runs on. */
+export const LINK = `${location.origin}/to#v1.k7QmZr2xPvN4aT8wYhB3cLd9Fq5sJ0eU6gHn1VbR8oQ.iX2yTzM4pKcAaQ7nVbL0dQ`;
 
 export const FOLDER = 'JustSend 2026-12-19 14.05';
 
