@@ -78,6 +78,11 @@ export function formatTimeLeft(seconds: number | null): string {
 	return `about ${Math.round(hours / 24)} days`;
 }
 
+/** "1 file", "3 files". */
+export function plural(count: number, one: string, many: string): string {
+	return `${count} ${count === 1 ? one : many}`;
+}
+
 /** Whole percent, never 100 before every byte is there. */
 export function percent(done: number, total: number): number {
 	if (!(total > 0)) return 0;

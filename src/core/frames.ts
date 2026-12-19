@@ -1,5 +1,14 @@
 // Data channel frames and the control messages inside them (docs/protocol.md §7 and §9).
-import { type Bytes, counterNonce, fromUtf8, readU64, utf8, viewOf, writeU64 } from './encoding';
+import {
+	type Bytes,
+	concat,
+	counterNonce,
+	fromUtf8,
+	readU64,
+	utf8,
+	viewOf,
+	writeU64
+} from './encoding';
 import { CoreError } from './errors';
 import {
 	CONTROL_HEADER_BYTES,
@@ -334,10 +343,7 @@ export class ControlSealer {
 			this.key,
 			message
 		);
-		const frame = new Uint8Array(CONTROL_HEADER_BYTES + sealed.byteLength);
-		frame.set(header);
-		frame.set(new Uint8Array(sealed), CONTROL_HEADER_BYTES);
-		return frame;
+		return concat(header, new Uint8Array(sealed));
 	}
 }
 

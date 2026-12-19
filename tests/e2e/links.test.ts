@@ -1,19 +1,17 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import {
 	complaints,
 	createLink,
 	folderHost,
 	hostStatus,
-	sendFiles,
+	problemTitle,
 	senderStatus,
+	sendFiles,
 	testFile,
 	waitForProgress
 } from './helpers';
 
 // What each page says when the link itself is the problem: incomplete, already in use, or closed.
-
-const problemTitle = (page: Page) =>
-	page.locator('section[data-screen="problem"] [data-ref="problemTitle"]');
 
 test('an incomplete link says so and opens no connection', async ({ page }) => {
 	const found = complaints(page);

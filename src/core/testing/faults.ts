@@ -66,15 +66,6 @@ export function swapWithNext(n: number, direction = SENDER_TO_RECEIVER): Interce
 	};
 }
 
-/** Applies several intercepts in turn. */
-export function combine(...intercepts: Intercept[]): Intercept {
-	return (frame, context) => {
-		let frames = [frame];
-		for (const intercept of intercepts) frames = frames.flatMap((f) => intercept(f, context));
-		return frames;
-	};
-}
-
 /** XORs `mask` into byte `index` of `bytes`, in place. */
 export function flipBit(bytes: Uint8Array, index: number, mask = 0x01): void {
 	bytes[index] = bytes[index]! ^ mask;

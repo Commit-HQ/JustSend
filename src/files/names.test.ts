@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { seededRandom } from '../core/testing';
 import {
 	collisionKey,
 	MAX_NAME_BYTES,
@@ -373,17 +374,6 @@ describe('sessionFolderName', () => {
 
 // Random names, from a seeded generator so a failure can be replayed: the output is always safe.
 describe('sanitizeName, on random Unicode', () => {
-	function mulberry32(seed: number): () => number {
-		let state = seed >>> 0;
-		return () => {
-			state = (state + 0x6d2b79f5) >>> 0;
-			let t = state;
-			t = Math.imul(t ^ (t >>> 15), t | 1);
-			t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-			return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-		};
-	}
-
 	// Weighted towards the characters that matter: the forbidden ones, dots, spaces, tildes, invisible
 	// characters, combining marks, surrogates (paired or not) and astral code points.
 	const interesting = [
@@ -430,7 +420,7 @@ describe('sanitizeName, on random Unicode', () => {
 	}
 
 	it('never produces an unsafe or unstable name', () => {
-		const random = mulberry32(0x5eed);
+		const random = seededRandom(0x5eed);
 		for (let i = 0; i < 3000; i++) {
 			const raw = randomName(random);
 			const name = sanitizeName(raw);
@@ -448,7 +438,7 @@ describe('sanitizeName, on random Unicode', () => {
 	});
 
 	it('keeps numbered names safe and distinct', () => {
-		const random = mulberry32(0xd00d);
+		const random = seededRandom(0xd00d);
 		const names = new NameRegistry();
 		const keys = new Set<string>();
 		for (let i = 0; i < 500; i++) {

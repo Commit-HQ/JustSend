@@ -9,7 +9,7 @@ import {
 	chunkLength
 } from './limits';
 import { StreamOpener, importFileKey, sealChunk } from './stream';
-import { handshake, patternBytes, flipBit } from './testing';
+import { codeOf, handshake, patternBytes, flipBit } from './testing';
 
 const transferId = new Uint8Array(16).fill(9);
 const { sender, host } = await handshake();
@@ -53,16 +53,6 @@ async function openAll(size: number, frames: Uint8Array<ArrayBuffer>[]): Promise
 	}
 	if (!stream.done) throw new CoreError('bad-frame', 'truncated');
 	return out;
-}
-
-async function codeOf(promise: Promise<unknown>): Promise<string> {
-	try {
-		await promise;
-		return 'ok';
-	} catch (error) {
-		expect(error).toBeInstanceOf(CoreError);
-		return (error as CoreError).code;
-	}
 }
 
 const size = 3 * CHUNK_BYTES + 10;

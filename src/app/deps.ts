@@ -16,7 +16,6 @@ import { createPageGuard, type PageGuard } from './guard';
 /** The part of SignalingClient the controllers use. */
 export interface Signaling {
 	readonly ready: boolean;
-	readonly done: boolean;
 	start(): void;
 	send(frame: object): boolean;
 	rejoin(): void;

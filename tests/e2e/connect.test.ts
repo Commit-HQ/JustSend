@@ -9,9 +9,10 @@ import {
 	folderHost,
 	hostStatus,
 	peerCount,
+	problemTitle,
 	relayOnlyWhenAsked,
-	sendFiles,
 	senderStatus,
+	sendFiles,
 	setRelayOnly,
 	testFile
 } from './helpers';
@@ -22,8 +23,6 @@ import {
 // its own clock, so the two give up in whichever order the test moves them, and both orders must end
 // with both pages saying so.
 
-const problemTitle = (page: Page) =>
-	page.locator('section[data-screen="problem"] [data-ref="problemTitle"]');
 const hostNotice = (host: Page) => host.locator('[data-ref="noticeTitle"]');
 
 /** The sender's newest WebSocket is open: it is still in the room. */

@@ -5,6 +5,8 @@ import {
 	folderHashes,
 	folderHost,
 	hostStatus,
+	problemBody,
+	problemTitle,
 	sendFiles,
 	setSlowWrites,
 	sha256,
@@ -21,10 +23,6 @@ import {
 const MOCK_LINK = `/to#v1.${'A'.repeat(43)}.${'A'.repeat(22)}`;
 const ROOM = '**/api/rooms/**';
 
-const problemTitle = (page: Page) =>
-	page.locator('section[data-screen="problem"] [data-ref="problemTitle"]');
-const problemBody = (page: Page) =>
-	page.locator('section[data-screen="problem"] [data-ref="problemBody"]');
 const endedTitle = (page: Page) =>
 	page.locator('section[data-screen="ended"] [data-ref="endedTitle"]');
 const endedBody = (page: Page) =>

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { flipBit } from './testing';
+import { codeOf, flipBit } from './testing';
 import { fromBase64Url, randomBytes, toBase64Url } from './encoding';
-import { CoreError } from './errors';
 import { createHostIdentity, HostHandshake, SenderHandshake } from './handshake';
 import { pinFor, roomIdFor } from './link';
 import { roomMessageType } from './room';
@@ -14,16 +13,6 @@ function mutate(data: string, change: (bytes: Uint8Array) => void): string {
 	if (!decoded.ok) throw new Error('bad test input');
 	change(decoded.bytes);
 	return toBase64Url(decoded.bytes);
-}
-
-async function codeOf(promise: Promise<unknown>): Promise<string> {
-	try {
-		await promise;
-		return 'ok';
-	} catch (error) {
-		expect(error).toBeInstanceOf(CoreError);
-		return (error as CoreError).code;
-	}
 }
 
 async function seal(session: { signal: { seal(p: Uint8Array): Promise<string> } }) {

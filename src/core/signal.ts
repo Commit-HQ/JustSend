@@ -1,5 +1,5 @@
 // Sealed signaling: WebRTC setup messages through the Room under the session's signal keys (§6).
-import { type Bytes, counterNonce, readU64, viewOf, writeU64 } from './encoding';
+import { type Bytes, concat, counterNonce, readU64, viewOf, writeU64 } from './encoding';
 import { CoreError, asCoreError } from './errors';
 import { MAX_SIGNAL_PAYLOAD_BYTES, PROTOCOL_VERSION, TAG_BYTES } from './limits';
 import { MESSAGE_SIGNAL, decodeRoomData, encodeRoomData } from './room';
@@ -38,10 +38,7 @@ export function createSignalChannel(sendKey: CryptoKey, receiveKey: CryptoKey): 
 			sendKey,
 			payload as Uint8Array<ArrayBuffer>
 		);
-		const message = new Uint8Array(HEADER_BYTES + sealed.byteLength);
-		message.set(header);
-		message.set(new Uint8Array(sealed), HEADER_BYTES);
-		return encodeRoomData(message);
+		return encodeRoomData(concat(header, new Uint8Array(sealed)));
 	}
 
 	async function openNow(data: string): Promise<Bytes> {

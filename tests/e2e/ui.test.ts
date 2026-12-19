@@ -1,17 +1,8 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { complaints } from './helpers';
 
 // The interface in the production build: the start screens render, the controls work by keyboard,
 // nothing complains in the console, and the development mock isn't there.
-
-/** Console warnings and errors, and page errors. */
-function complaints(page: Page): string[] {
-	const found: string[] = [];
-	page.on('console', (message) => {
-		if (message.type() === 'error' || message.type() === 'warning') found.push(message.text());
-	});
-	page.on('pageerror', (error) => found.push(error.message));
-	return found;
-}
 
 test('the receive page starts with Create link', async ({ page }) => {
 	const found = complaints(page);

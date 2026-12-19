@@ -2,17 +2,7 @@
 // that doesn't match the contract is null and is ignored, since the Room is untrusted and a malformed frame
 // must never throw inside a socket handler.
 
-export type RoomErrorCode =
-	| 'bad-message'
-	| 'room-taken'
-	| 'no-host'
-	| 'busy'
-	| 'expired'
-	| 'host-gone'
-	| 'rate-limited'
-	| 'capacity';
-
-const ERROR_CODES: readonly string[] = [
+const ERROR_CODES = [
 	'bad-message',
 	'room-taken',
 	'no-host',
@@ -21,7 +11,11 @@ const ERROR_CODES: readonly string[] = [
 	'host-gone',
 	'rate-limited',
 	'capacity'
-];
+] as const;
+export type RoomErrorCode = (typeof ERROR_CODES)[number];
+
+const isErrorCode = (code: unknown): code is RoomErrorCode =>
+	typeof code === 'string' && (ERROR_CODES as readonly string[]).includes(code);
 
 /** The host's answer to `claim`. */
 export interface ClaimedFrame {
@@ -125,9 +119,7 @@ export function parseServerFrame(text: string): ServerFrame | null {
 		case 'host-back':
 			return { type: f.type };
 		case 'error':
-			return typeof f.code === 'string' && ERROR_CODES.includes(f.code)
-				? { type: 'error', code: f.code as RoomErrorCode }
-				: null;
+			return isErrorCode(f.code) ? { type: 'error', code: f.code } : null;
 		default:
 			return null;
 	}

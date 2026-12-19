@@ -7,3 +7,4 @@ export * from './memory-source';
 export * from './random';
 export * from './connect';
 export * from './drive';
+export * from './errors';

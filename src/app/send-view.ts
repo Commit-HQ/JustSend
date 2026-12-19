@@ -42,7 +42,6 @@ export function pickView(picked: readonly Picked[], notAdded = 0): SendView {
 			confirmed: 0,
 			state: 'queued'
 		})),
-		totalBytes: picked.reduce((sum, file) => sum + file.size, 0),
 		limitReached: picked.length >= MAX_FILES,
 		notAdded: notAdded > 0 ? { count: notAdded, max: MAX_FILES } : null
 	};

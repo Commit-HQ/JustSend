@@ -242,6 +242,14 @@ export function senderStatus(sender: Page) {
 	return sender.locator('section[data-screen="transfer"] [data-ref="status"]');
 }
 
+export function problemTitle(sender: Page) {
+	return sender.locator('section[data-screen="problem"] [data-ref="problemTitle"]');
+}
+
+export function problemBody(sender: Page) {
+	return sender.locator('section[data-screen="problem"] [data-ref="problemBody"]');
+}
+
 /** How far the batch is, from the progress bar of the page's visible files panel (0 to 1). */
 export async function progress(page: Page): Promise<number> {
 	const value = await page

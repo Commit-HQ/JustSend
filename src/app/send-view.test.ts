@@ -12,7 +12,6 @@ const picked: Picked[] = [
 function snapshot(overrides: Partial<SenderSnapshot>): SenderSnapshot {
 	return {
 		phase: 'sending',
-		attached: true,
 		transferId: 'id',
 		files: [
 			{ name: 'one.pdf', storedName: null, size: 1_000, confirmedBytes: 1_000, state: 'done' },
@@ -27,7 +26,7 @@ function snapshot(overrides: Partial<SenderSnapshot>): SenderSnapshot {
 }
 
 describe('the pick screen', () => {
-	it('lists the picked files and their total', () => {
+	it('lists the picked files', () => {
 		const view = pickView(picked);
 		expect(view).toEqual({
 			screen: 'pick',
@@ -35,7 +34,6 @@ describe('the pick screen', () => {
 				{ id: 'f0', name: 'one.pdf', size: 1_000, confirmed: 0, state: 'queued' },
 				{ id: 'f1', name: 'two.jpg', size: 3_000, confirmed: 0, state: 'queued' }
 			],
-			totalBytes: 4_000,
 			limitReached: false,
 			notAdded: null
 		});

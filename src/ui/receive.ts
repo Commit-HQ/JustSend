@@ -1,16 +1,16 @@
 // The receive page (/), drawn from a ReceiveView. Everything is in index.html already; this only shows,
 // hides and fills it in, and passes clicks to the app's actions.
 
-import { announce, initAnnouncer } from './announce';
+import { initAnnouncer, speaker } from './announce';
 import { createBeam, type BeamState } from './beam';
 import { createConfirm } from './confirm';
 import { createCopyButton, createShareButton } from './copy';
-import { h, ref, setHidden, setText } from './dom';
+import { button, ref, setAttr, setData, setHidden, setText } from './dom';
 import { FilesPanel } from './files-panel';
 import { formatExpiry, percent } from './format';
 import { icon, hydrateIcons } from './icons';
-import { isConnectionProblem, problemMessage, receiveStatus } from './messages';
-import { batched, setTitle, showScreen } from './screens';
+import { problemMessage, receiveStatus } from './messages';
+import { batched, problemPanel, setTitle, showScreen } from './screens';
 import type { Mounted, Problem, ReceiveActions, ReceivePhase, ReceiveView } from './view';
 
 const BEAM: Record<ReceivePhase, BeamState> = {
@@ -53,12 +53,8 @@ export function mountReceive(actions: ReceiveActions): Mounted<ReceiveView> {
 	const noticeTitle = ref(root, 'noticeTitle');
 	const noticeBody = ref(root, 'noticeBody');
 	// Only for a lost folder permission: straight from the click, since the browser asks only during one.
-	const regrant = h('button', {
-		class: 'btn btn-secondary btn-sm',
-		text: 'Allow saving again',
-		attrs: { type: 'button', hidden: true }
-	});
-	regrant.addEventListener('click', () => actions.regrant());
+	const regrant = button('btn btn-secondary btn-sm', 'Allow saving again', () => actions.regrant());
+	regrant.hidden = true;
 	noticeBody.after(regrant);
 	const linkBox = ref(root, 'linkBox');
 	const linkStart = ref(root, 'linkStart');
@@ -89,51 +85,28 @@ export function mountReceive(actions: ReceiveActions): Mounted<ReceiveView> {
 	ref(root, 'sessionFiles').append(sessionFiles.element);
 
 	// Ended.
-	const endedBeam = createBeam('Sender', 'in');
-	const endedBeamSlot = ref(root, 'endedBeam');
-	endedBeamSlot.append(endedBeam.element);
-	endedBeam.set('broken');
-	const endedIcon = ref(root, 'endedIcon');
-	const endedTitle = ref(root, 'endedTitle');
-	const endedBody = ref(root, 'endedBody');
-	const endedDetail = ref(root, 'endedDetail');
+	const showEnded = problemPanel(root, 'ended', 'receive', { peer: 'Sender', direction: 'in' });
 	const endedActions = ref(root, 'endedActions');
 	const endedFiles = new FilesPanel(fileHandlers);
 	ref(root, 'endedFiles').append(endedFiles.element);
 	let endedKey = '';
 
-	// What was last announced, so only changes are spoken.
-	let spoken = '';
-	const say = (key: string, message: string) => {
-		if (key === spoken) return;
-		spoken = key;
-		announce(message);
-	};
-	// Notices are tracked apart: sharing the key above, the status and the notice would take turns being
-	// "new" and both be spoken again at every redraw.
-	let noticeSpoken = '';
-	const sayNotice = (key: string, message: string) => {
-		if (key === noticeSpoken) return;
-		noticeSpoken = key;
-		if (message) announce(message);
-	};
+	// Only changes are spoken, the status and notices each on their own.
+	const say = speaker();
+	const sayNotice = speaker();
 	let initial = true;
 
 	function renderStart(view: Extract<ReceiveView, { screen: 'start' }>) {
 		startBeam.set('waiting');
-		const unavailable = view.storage === 'none';
-		create.setAttribute('aria-disabled', String(unavailable || view.creating));
-		create.dataset.busy = String(view.creating);
+		setAttr(create, 'aria-disabled', String(view.creating));
+		setData(create, 'busy', String(view.creating));
 		setText(createLabel, view.creating ? 'Creating link…' : 'Create link');
 		setText(
 			storageHint,
 			view.storage === 'folder'
 				? 'You’ll pick a folder next. Files are saved straight into a new folder inside it.'
-				: view.storage === 'browser'
-					? 'Files are kept in this browser while this page is open, so save the ones you want. Your browser may ask to allow persistent storage when you create the link; allowing it gives large files more room.'
-					: 'This browser can’t receive files. Try a recent version of Chrome, Edge, Firefox or Safari.'
+				: 'Files are kept in this browser while this page is open, so save the ones you want. Your browser may ask to allow persistent storage when you create the link; allowing it gives large files more room.'
 		);
-		storageHint.dataset.tone = unavailable ? 'problem' : '';
 		setTitle([]);
 		if (view.creating) say('creating', 'Creating link');
 	}
@@ -166,7 +139,6 @@ export function mountReceive(actions: ReceiveActions): Mounted<ReceiveView> {
 		setText(expiry, formatExpiry(view.expiresAt));
 
 		const folder = view.storage === 'folder';
-		destinationIcon.dataset.kind = view.storage;
 		if (destinationIcon.dataset.drawn !== view.storage) {
 			destinationIcon.dataset.drawn = view.storage;
 			destinationIcon.replaceChildren(icon(folder ? 'folder' : 'browser'));
@@ -202,18 +174,9 @@ export function mountReceive(actions: ReceiveActions): Mounted<ReceiveView> {
 	}
 
 	function endedButtons(reason: Problem): HTMLButtonElement[] {
-		const button = (label: string, kind: 'primary' | 'secondary', run: () => void) => {
-			const element = h('button', {
-				class: `btn btn-${kind}`,
-				text: label,
-				attrs: { type: 'button' }
-			});
-			element.addEventListener('click', run);
-			return element;
-		};
-		const retry = button('Try again', 'primary', () => actions.retry());
+		const retry = button('btn btn-primary', 'Try again', () => actions.retry());
 		const fresh = (kind: 'primary' | 'secondary') =>
-			button('Create a new link', kind, () => actions.newLink());
+			button(`btn btn-${kind}`, 'Create a new link', () => actions.newLink());
 		switch (reason.kind) {
 			case 'offline':
 			case 'busy-today':
@@ -230,14 +193,7 @@ export function mountReceive(actions: ReceiveActions): Mounted<ReceiveView> {
 	}
 
 	function renderEnded(view: Extract<ReceiveView, { screen: 'ended' }>) {
-		const message = problemMessage(view.reason, 'receive');
-		const connection = isConnectionProblem(view.reason);
-		setHidden(endedBeamSlot, !connection);
-		setHidden(endedIcon, connection);
-		setText(endedTitle, message.title);
-		setText(endedBody, message.body);
-		setHidden(endedDetail, !message.detail);
-		setText(endedDetail, message.detail ?? '');
+		const message = showEnded(view.reason);
 		const key = JSON.stringify(view.reason);
 		if (key !== endedKey) {
 			endedKey = key;

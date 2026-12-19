@@ -33,3 +33,17 @@ export function announce(message: string): void {
 		live.textContent = '';
 	}, 7000);
 }
+
+/**
+ * Announces a message only when its key changes, so drawing the same state again says nothing. Each thing
+ * announced needs its own: sharing one, a status and a notice would take turns being new, and both would be
+ * spoken again at every redraw. An empty message only takes note of the key.
+ */
+export function speaker(): (key: string, message: string) => void {
+	let last = '';
+	return (key, message) => {
+		if (key === last) return;
+		last = key;
+		if (message) announce(message);
+	};
+}

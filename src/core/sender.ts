@@ -1,5 +1,5 @@
 // The sending side of a transfer: manifest, windowed STREAM, receipts and resume (docs/protocol.md §10–12).
-import { type Bytes, equalBytes, randomBytes, toBase64Url, utf8 } from './encoding';
+import { type Bytes, asBytes, equalBytes, randomBytes, toBase64Url, utf8 } from './encoding';
 import { CoreError, type CoreErrorCode, asCoreError } from './errors';
 import {
 	type CancelReason,
@@ -200,12 +200,7 @@ export class SenderSession {
 	start(source: Source): void {
 		if (this.#fatal) throw new CoreError('invalid-argument', 'the session failed');
 		const current = this.#batch;
-		if (
-			current &&
-			(current.phase === 'announcing' ||
-				current.phase === 'sending' ||
-				current.phase === 'finishing')
-		) {
+		if (current && isRunning(current.phase)) {
 			throw new CoreError('invalid-argument', 'a batch is already running; cancel it first');
 		}
 		if (current) this.#abandonedId = current.transferId;
@@ -227,6 +222,8 @@ export class SenderSession {
 			pendingCancel: false,
 			error: null
 		};
+		// The last batch's read-ahead must not stand in for this one's files: its loop, if still running,
+		// carries on with this batch.
 		this.#readBlock = null;
 		// File keys depend on the transfer id: a new batch needs new ones.
 		this.#attachment?.fileKeys.clear();
@@ -239,7 +236,6 @@ export class SenderSession {
 		if (!batch || !isRunning(batch.phase)) return;
 		batch.phase = 'cancelled';
 		batch.error = 'cancelled';
-		this.#readBlock = null;
 		if (this.#attachment)
 			this.#sendControl({ type: 'cancel', transferId: batch.transferId, reason: 'cancelled' });
 		else batch.pendingCancel = true;
@@ -253,7 +249,6 @@ export class SenderSession {
 		if (!batch) {
 			return {
 				phase: this.#fatal ? 'failed' : 'idle',
-				attached: this.#attachment !== null,
 				transferId: null,
 				files: [],
 				totalBytes: 0,
@@ -286,7 +281,6 @@ export class SenderSession {
 		});
 		return {
 			phase: this.#fatal ? 'failed' : batch.phase,
-			attached: this.#attachment !== null,
 			transferId: toBase64Url(batch.transferId),
 			files,
 			totalBytes: batch.totalBytes,
@@ -419,6 +413,9 @@ export class SenderSession {
 			this.#fail(asCoreError(error, 'bad-message'));
 		} finally {
 			this.#pumping = false;
+			// The read-ahead serves only this loop: once it stops, what it holds is file data nothing needs. A
+			// cancel or a failure wakes the loop, which then stops here.
+			this.#readBlock = null;
 		}
 	}
 
@@ -453,10 +450,7 @@ export class SenderSession {
 			const want = Math.min(this.#readBytes, file.size - offset);
 			const data = await batch.source.read(fileIndex, offset, want);
 			if (data.length !== want) throw new Error('short read');
-			const bytes =
-				data.buffer instanceof ArrayBuffer
-					? (data as Uint8Array<ArrayBuffer>)
-					: new Uint8Array(data);
+			const bytes = asBytes(data);
 			block = {
 				file: fileIndex,
 				firstChunk: chunkIndex,
@@ -475,10 +469,7 @@ export class SenderSession {
 		this.#inbox = this.#inbox.then(async () => {
 			if (this.#superseded(attachment) || this.#fatal) return;
 			try {
-				const bytes =
-					frame.buffer instanceof ArrayBuffer
-						? (frame as Uint8Array<ArrayBuffer>)
-						: new Uint8Array(frame);
+				const bytes = asBytes(frame);
 				if (bytes[0] !== FRAME_CONTROL)
 					throw new CoreError('bad-frame', 'the sender only receives control frames');
 				const message = decodeControl(await attachment.opener.open(bytes));
@@ -638,7 +629,6 @@ export class SenderSession {
 		if (reason === 'cancelled') {
 			batch.phase = 'cancelled';
 			batch.error = 'cancelled';
-			this.#readBlock = null;
 			this.#emitter.emit({ type: 'cancelled', by: 'peer' });
 			this.#wake();
 			return;
@@ -651,7 +641,6 @@ export class SenderSession {
 		if (!isRunning(batch.phase)) return;
 		batch.phase = 'failed';
 		batch.error = code;
-		this.#readBlock = null;
 		if (tell) this.#sendControl({ type: 'cancel', transferId: batch.transferId, reason: tell });
 		this.#emitter.emit({ type: 'failed', code, fatal: false });
 		this.#wake();

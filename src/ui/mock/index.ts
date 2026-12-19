@@ -125,12 +125,6 @@ const RECEIVE: MockState<ReceiveView>[] = [
 		view: () => ({ screen: 'start', storage: 'folder', creating: true })
 	},
 	{
-		id: 'start-none',
-		group: 'Start',
-		label: 'Browser can’t receive',
-		view: () => ({ screen: 'start', storage: 'none', creating: false })
-	},
-	{
 		id: 'waiting',
 		group: 'Session',
 		label: 'Waiting (folder)',
@@ -263,7 +257,7 @@ const SEND: MockState<SendView>[] = [
 		id: 'pick',
 		group: 'Pick',
 		label: 'Nothing picked',
-		view: () => ({ screen: 'pick', files: [], totalBytes: 0, limitReached: false, notAdded: null })
+		view: () => ({ screen: 'pick', files: [], limitReached: false, notAdded: null })
 	},
 	{
 		id: 'pick-files',
@@ -272,7 +266,6 @@ const SEND: MockState<SendView>[] = [
 		view: () => ({
 			screen: 'pick',
 			files: queued(),
-			totalBytes: total(HOSTILE_FILES),
 			limitReached: false,
 			notAdded: null
 		})
@@ -284,7 +277,6 @@ const SEND: MockState<SendView>[] = [
 		view: () => ({
 			screen: 'pick',
 			files: queued(HOSTILE_FILES.slice(0, 1)),
-			totalBytes: HOSTILE_FILES[0]?.size ?? 0,
 			limitReached: false,
 			notAdded: null
 		})
@@ -296,7 +288,6 @@ const SEND: MockState<SendView>[] = [
 		view: () => ({
 			screen: 'pick',
 			files: queued(),
-			totalBytes: total(HOSTILE_FILES),
 			limitReached: true,
 			notAdded: null
 		})
@@ -308,7 +299,6 @@ const SEND: MockState<SendView>[] = [
 		view: () => ({
 			screen: 'pick',
 			files: queued(),
-			totalBytes: total(HOSTILE_FILES),
 			limitReached: true,
 			notAdded: { count: 12, max: 1000 }
 		})
@@ -552,7 +542,6 @@ export function mockSend(ui: Mounted<SendView>, actions: SendActions): void {
 		mock.show({
 			screen: 'pick',
 			files: queued(picked),
-			totalBytes: total(picked),
 			limitReached: picked.length >= 50,
 			notAdded: null
 		});

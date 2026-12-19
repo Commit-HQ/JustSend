@@ -1,5 +1,5 @@
-// How long things may take. The protocol has no timers (docs/protocol.md §10), so noticing a dead or
-// impossible connection is the app's job, with these limits.
+// How long things may take, and the timer the controllers keep each wait with. The protocol has no timers
+// (docs/protocol.md §10), so noticing a dead or impossible connection is the app's job, with these limits.
 
 /**
  * A send's first direct connection must be up this long after the handshake's accept. If it isn't, the
@@ -51,3 +51,26 @@ export const REJOIN_GRACE_MS = 2_000;
 
 /** How often speed and progress are sampled and redrawn while files move. */
 export const TICK_MS = 500;
+
+/** A one-shot timer that knows whether it is pending. Setting it again replaces what was pending. */
+export class Timeout {
+	#id: ReturnType<typeof setTimeout> | null = null;
+
+	get pending(): boolean {
+		return this.#id !== null;
+	}
+
+	set(ms: number, run: () => void): void {
+		this.clear();
+		this.#id = setTimeout(() => {
+			// No longer pending by the time `run` starts, so it may set this timer again.
+			this.#id = null;
+			run();
+		}, ms);
+	}
+
+	clear(): void {
+		if (this.#id !== null) clearTimeout(this.#id);
+		this.#id = null;
+	}
+}

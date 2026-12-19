@@ -1,7 +1,7 @@
 // Everything the pages say about their state, in plain English: short sentences, no jargon, no
 // exclamation marks. Pure, so every message can be tested without a page.
 
-import { formatRetryAfter, type FormatOptions } from './format';
+import { formatRetryAfter, plural, type FormatOptions } from './format';
 import type { Problem, ReceivePhase, SendPhase, StorageKind } from './view';
 
 export type Side = 'receive' | 'send';
@@ -215,8 +215,6 @@ export function notAddedHint(count: number, max: number): string {
 		count === 1 ? '1 file wasn’t added' : `${count.toLocaleString('en-US')} files weren’t added`;
 	return `${files}: one transfer takes at most ${max.toLocaleString('en-US')} files.`;
 }
-
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 export function receiveStatus(
 	phase: ReceivePhase,

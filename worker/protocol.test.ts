@@ -129,7 +129,6 @@ describe('frame counting', () => {
 describe("the Room's alarm", () => {
 	const row: RoomRow = {
 		tokenHash: 'h',
-		createdAt: 0,
 		expiresAt: 1_000_000_000,
 		hostAwaySince: null
 	};

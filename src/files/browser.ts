@@ -9,7 +9,7 @@
 
 import type { BatchCheck, BatchInfo, FileWriter, Sink } from '../core/sink';
 import { SinkError } from '../core/sink';
-import { sessionLockName, STORAGE_ROOT } from './constants';
+import { removeSessionFolder, sessionLockName, STORAGE_ROOT } from './constants';
 import { isNamed, toSinkError } from './errors';
 import { NameRegistry } from './names';
 import { OpfsWorker } from './opfs-client';
@@ -148,15 +148,8 @@ export class BrowserSink implements Sink {
 		this.#disposed = true;
 		this.#links.dispose();
 		this.#worker.terminate();
-		try {
-			const root = await navigator.storage.getDirectory();
-			const all = await root.getDirectoryHandle(STORAGE_ROOT);
-			await all.removeEntry(this.sessionId, { recursive: true });
-		} catch {
-			// Already gone, or a startup purge will get it.
-		} finally {
-			this.#releaseLock();
-		}
+		await removeSessionFolder(this.sessionId);
+		this.#releaseLock();
 	}
 
 	#assertLive(): void {

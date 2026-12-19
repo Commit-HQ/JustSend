@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { CoreError } from './errors';
 import { CHUNK_BYTES, MAX_FILES } from './limits';
 import { ReceiverSession } from './receiver';
 import { SenderSession, type SenderOptions } from './sender';
@@ -7,6 +6,7 @@ import { SinkError } from './sink';
 import {
 	MemorySink,
 	bytesSource,
+	codeOfSync,
 	connect,
 	handshake,
 	nextEvent,
@@ -15,16 +15,6 @@ import {
 	recordEvents,
 	settle
 } from './testing';
-
-function codeOf(run: () => unknown): string {
-	try {
-		run();
-		return 'ok';
-	} catch (error) {
-		expect(error).toBeInstanceOf(CoreError);
-		return (error as CoreError).code;
-	}
-}
 
 async function setup(sink = new MemorySink(), options?: SenderOptions) {
 	const sender = new SenderSession(options);
@@ -148,7 +138,7 @@ describe('the sender', () => {
 		const sender = new SenderSession();
 		const file = (name: string, size = 1) => ({ name, size });
 		const start = (files: { name: string; size: number; type?: string }[]) =>
-			codeOf(() => sender.start(patternSource(files)));
+			codeOfSync(() => sender.start(patternSource(files)));
 		expect(start([])).toBe('limit-exceeded');
 		expect(start(Array.from({ length: MAX_FILES + 1 }, (_, i) => file(`f${i}`)))).toBe(
 			'limit-exceeded'
@@ -170,11 +160,11 @@ describe('the sender', () => {
 		const sender = new SenderSession();
 		const receiver = new ReceiverSession(new MemorySink());
 		const { a, b } = (await import('./testing')).createTransportPair();
-		expect(codeOf(() => sender.attach(a, pair.host.keys))).toBe('invalid-argument');
-		expect(codeOf(() => receiver.attach(b, pair.sender.keys))).toBe('invalid-argument');
+		expect(codeOfSync(() => sender.attach(a, pair.host.keys))).toBe('invalid-argument');
+		expect(codeOfSync(() => receiver.attach(b, pair.sender.keys))).toBe('invalid-argument');
 		sender.attach(a, pair.sender.keys);
 		sender.detach();
-		expect(codeOf(() => sender.attach(a, pair.sender.keys))).toBe('keys-reused');
+		expect(codeOfSync(() => sender.attach(a, pair.sender.keys))).toBe('keys-reused');
 	});
 
 	it('shows nothing as delivered until a receipt arrives', async () => {

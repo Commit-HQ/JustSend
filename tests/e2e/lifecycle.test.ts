@@ -10,8 +10,10 @@ import {
 	folderHost,
 	hostStatus,
 	peerCount,
-	sendFiles,
+	problemBody,
+	problemTitle,
 	senderStatus,
+	sendFiles,
 	setSlowWrites,
 	slowWritesWhenAsked,
 	socketCount,
@@ -28,10 +30,6 @@ const ROOM = '**/api/rooms/**';
 /** A well-formed link to a room that only a mock answers for. */
 const MOCK_LINK = `/to#v1.${'A'.repeat(43)}.${'A'.repeat(22)}`;
 
-const problemTitle = (page: Page) =>
-	page.locator('section[data-screen="problem"] [data-ref="problemTitle"]');
-const problemBody = (page: Page) =>
-	page.locator('section[data-screen="problem"] [data-ref="problemBody"]');
 const noticeTitle = (page: Page, screen: 'session' | 'transfer') =>
 	page.locator(`section[data-screen="${screen}"] [data-ref="noticeTitle"]`);
 const noticeBody = (page: Page, screen: 'session' | 'transfer') =>
@@ -397,9 +395,7 @@ test('a recipient’s page that is in the room but silent: the sender is told, w
 	// Still nothing: the sender is told in plain words, and can try again.
 	await sender.clock.fastForward(26_000);
 	await expect(problemTitle(sender)).toHaveText('The recipient’s page isn’t answering');
-	await expect(
-		sender.locator('section[data-screen="problem"] [data-ref="problemBody"]')
-	).toContainText('keep it open');
+	await expect(problemBody(sender)).toContainText('keep it open');
 	await expect(sender.getByRole('button', { name: 'Try again' })).toBeVisible();
 	expect(joins).toBe(2);
 	expect(senderComplaints).toEqual([]);

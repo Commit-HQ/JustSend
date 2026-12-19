@@ -17,6 +17,8 @@ export interface HostBatch {
 	/** Numbers the batches of a page, so every row has an id of its own. */
 	readonly seq: number;
 	readonly snapshot: SessionSnapshot<ReceiverPhase>;
+	/** storedNames() of the batch's files, worked out once: the page redraws with every chunk. */
+	readonly names: readonly string[];
 }
 
 export interface HostSessionState {
@@ -57,6 +59,11 @@ export function rowState(state: FileState, batchPhase: string): FileRow['state']
 	}
 }
 
+/** The sanitized names a batch's files will be stored under, until each has the one it was stored under. */
+export function storedNames(files: readonly { readonly name: string }[]): string[] {
+	return files.map((file) => sanitizeName(file.name));
+}
+
 /** The current batch's rows. Names are the sanitized ones the files are (or will be) stored under. */
 export function hostBatchRows(
 	batch: HostBatch,
@@ -67,7 +74,7 @@ export function hostBatchRows(
 		const id = `${batch.seq}:${index}`;
 		const row: FileRow = {
 			id,
-			name: file.storedName ?? sanitizeName(file.name),
+			name: file.storedName ?? batch.names[index] ?? sanitizeName(file.name),
 			size: file.size,
 			confirmed: file.confirmedBytes,
 			state: rowState(file.state, batch.snapshot.phase)
@@ -77,14 +84,12 @@ export function hostBatchRows(
 	});
 }
 
-export function hostRows(state: HostSessionState): FileRow[] {
+function hostRows(state: HostSessionState, batchRows: readonly FileRow[]): FileRow[] {
 	const earlier =
 		state.storage === 'browser'
 			? state.earlier.map((row) => ({ ...row, saved: state.saved.has(row.id) }))
-			: [...state.earlier];
-	return state.batch
-		? [...earlier, ...hostBatchRows(state.batch, state.storage, state.saved)]
-		: earlier;
+			: state.earlier;
+	return [...earlier, ...batchRows];
 }
 
 export function hostPhase(state: Pick<HostSessionState, 'batch' | 'connection'>): ReceivePhase {
@@ -98,7 +103,13 @@ export function hostPhase(state: Pick<HostSessionState, 'batch' | 'connection'>)
 	return connection === 'idle' ? 'waiting' : 'connecting';
 }
 
-export function hostSessionView(state: HostSessionState): ReceiveView {
+/** `batchRows`: the current batch's rows, for a caller that has them already. */
+export function hostSessionView(
+	state: HostSessionState,
+	batchRows: readonly FileRow[] = state.batch
+		? hostBatchRows(state.batch, state.storage, state.saved)
+		: []
+): ReceiveView {
 	const phase = hostPhase(state);
 	const snapshot = state.batch?.snapshot;
 	const stats =
@@ -120,7 +131,7 @@ export function hostSessionView(state: HostSessionState): ReceiveView {
 		storage: state.storage,
 		folderName: state.folderName,
 		phase,
-		files: hostRows(state),
+		files: hostRows(state, batchRows),
 		stats,
 		notice: state.notice
 	};

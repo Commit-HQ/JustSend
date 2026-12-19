@@ -3,17 +3,14 @@
 
 import { createConfirm, type Confirm } from './confirm';
 import { h, setAttr, setHidden, setText } from './dom';
-import { FileList, type ListMode } from './files';
-import { formatBytes, formatSpeed, formatTimeLeft } from './format';
+import { FileList, type ListHandlers, type ListMode } from './files';
+import { formatBytes, formatSpeed, formatTimeLeft, plural } from './format';
 import { icon } from './icons';
 import type { FileRow, TransferStats } from './view';
 
-export interface FilesPanelOptions {
-	remove?(id: string): void;
-	save?(id: string): void;
+export interface FilesPanelOptions extends ListHandlers {
 	saveAll?(): void;
 	clear?(): void;
-	focusAfterLastRemoved?(): void;
 }
 
 export interface FilesPanelView {
@@ -21,8 +18,6 @@ export interface FilesPanelView {
 	mode: ListMode;
 	stats: TransferStats | null;
 }
-
-const count = (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`;
 
 export class FilesPanel {
 	readonly element: HTMLElement;
@@ -38,15 +33,8 @@ export class FilesPanel {
 	readonly #tools = h('div', { class: 'files-tools' });
 
 	constructor(options: FilesPanelOptions = {}) {
-		this.#list = new FileList(
-			{
-				remove: options.remove,
-				save: options.save,
-				focusAfterLastRemoved: options.focusAfterLastRemoved
-			},
-			'Files'
-		);
-		const heading = h('h2', { class: 'files-title', text: 'Files' });
+		this.#list = new FileList(options);
+		const heading = h('h2', { class: 'label', text: 'Files' });
 		if (options.saveAll) {
 			const saveAll = options.saveAll;
 			this.#saveAll = h(
@@ -97,7 +85,10 @@ export class FilesPanel {
 	render(view: FilesPanelView): void {
 		const { files, mode, stats } = view;
 		const total = files.reduce((sum, file) => sum + file.size, 0);
-		setText(this.#summary, files.length ? `${count(files.length)} · ${formatBytes(total)}` : '');
+		setText(
+			this.#summary,
+			files.length ? `${plural(files.length, 'file', 'files')} · ${formatBytes(total)}` : ''
+		);
 
 		setHidden(this.#progressBox, stats === null);
 		if (stats) {
@@ -109,8 +100,6 @@ export class FilesPanel {
 			const left = formatTimeLeft(stats.secondsLeft);
 			setText(this.#speed, speed);
 			setText(this.#left, left ? `${left} left` : '');
-			this.#progressBox.dataset.speed = speed ? 'yes' : 'no';
-			this.#progressBox.dataset.left = left ? 'yes' : 'no';
 			const ratio = stats.totalBytes > 0 ? stats.confirmedBytes / stats.totalBytes : 0;
 			setAttr(this.#progress, 'value', Math.min(1, ratio).toFixed(4));
 		}

@@ -9,9 +9,10 @@ import {
 	folderHashes,
 	folderHost,
 	hostStatus,
+	problemTitle,
 	relayOnlyWhenAsked,
-	sendFiles,
 	senderStatus,
+	sendFiles,
 	setRelayOnly,
 	setSlowWrites,
 	slowWritesWhenAsked,
@@ -32,9 +33,6 @@ async function passTime(pages: Page[], ms: number, stepMs = 10_000): Promise<voi
 		await pages[0]!.waitForTimeout(150);
 	}
 }
-
-const problemTitle = (page: Page) =>
-	page.locator('section[data-screen="problem"] [data-ref="problemTitle"]');
 
 test('reconnecting gives up after 3 minutes, and Try again resumes the batch', async ({
 	browser

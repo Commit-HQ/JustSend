@@ -1,4 +1,5 @@
 // Helpers for the browser tests: predictable bytes and their SHA-256.
+import { toHex } from '../../core/encoding';
 
 /** `size` bytes from a seeded generator: the same seed gives the same bytes. */
 export function pseudoRandomBytes(size: number, seed = 1): Uint8Array<ArrayBuffer> {
@@ -17,7 +18,7 @@ export function pseudoRandomBytes(size: number, seed = 1): Uint8Array<ArrayBuffe
 export async function sha256(data: BufferSource | Blob): Promise<string> {
 	const buffer = data instanceof Blob ? await data.arrayBuffer() : data;
 	const digest = await crypto.subtle.digest('SHA-256', buffer);
-	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+	return toHex(new Uint8Array(digest));
 }
 
 /** A fresh copy of `bytes[start, end)`, the way the session hands over each chunk. */
