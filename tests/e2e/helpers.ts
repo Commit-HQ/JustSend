@@ -121,6 +121,44 @@ export async function setRelayOnly(page: Page, on: boolean): Promise<void> {
 	}, on);
 }
 
+/**
+ * The folder's writes take 100 ms each while `window.__slowWrites` is true: a slow disk, which also keeps a
+ * transfer slow enough to act at a given point of it, however fast the machine. `window.__writtenBytes`
+ * counts the bytes written.
+ */
+export async function slowWritesWhenAsked(
+	context: BrowserContext,
+	initially = false
+): Promise<void> {
+	await context.addInitScript((initially) => {
+		const flag = window as unknown as { __slowWrites: boolean; __writtenBytes: number };
+		flag.__slowWrites = initially;
+		flag.__writtenBytes = 0;
+		const write = FileSystemWritableFileStream.prototype.write;
+		FileSystemWritableFileStream.prototype.write = async function (
+			this: FileSystemWritableFileStream,
+			...args: Parameters<typeof write>
+		) {
+			if (flag.__slowWrites) await new Promise((resolve) => setTimeout(resolve, 100));
+			await write.apply(this, args);
+			const data = (args[0] as { data?: unknown }).data;
+			if (ArrayBuffer.isView(data)) flag.__writtenBytes += data.byteLength;
+		};
+	}, initially);
+}
+
+/** The bytes the page's folder writes have written so far (see slowWritesWhenAsked). */
+export async function writtenBytes(page: Page): Promise<number> {
+	return page.evaluate(() => (window as unknown as { __writtenBytes: number }).__writtenBytes);
+}
+
+/** Sets `window.__slowWrites` in the page (see slowWritesWhenAsked). */
+export async function setSlowWrites(page: Page, on: boolean): Promise<void> {
+	await page.evaluate((value) => {
+		(window as unknown as { __slowWrites: boolean }).__slowWrites = value;
+	}, on);
+}
+
 /** Counts the bytes the page sends on its data channels, as `window.__sentBytes`. */
 export async function countSentBytes(context: BrowserContext): Promise<void> {
 	await context.addInitScript(() => {

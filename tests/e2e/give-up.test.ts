@@ -9,13 +9,15 @@ import {
 	folderHashes,
 	folderHost,
 	hostStatus,
-	progress,
 	relayOnlyWhenAsked,
 	sendFiles,
 	senderStatus,
 	setRelayOnly,
+	setSlowWrites,
+	slowWritesWhenAsked,
 	testFile,
-	waitForProgress
+	waitForProgress,
+	writtenBytes
 } from './helpers';
 
 // A connection that drops and can't come back: both pages keep trying for 3 minutes, then give up. The
@@ -43,6 +45,9 @@ test('reconnecting gives up after 3 minutes, and Try again resumes the batch', a
 	await exposePeers(senderContext);
 	await relayOnlyWhenAsked(senderContext);
 	await countSentBytes(senderContext);
+	// A slow disk until the drop, and a file bigger than the 16 MiB flow-control window: the batch is
+	// surely unfinished then, however fast this machine is.
+	await slowWritesWhenAsked(hostContext, true);
 	await hostContext.clock.install();
 	await senderContext.clock.install();
 	const host = await hostContext.newPage();
@@ -52,12 +57,12 @@ test('reconnecting gives up after 3 minutes, and Try again resumes the batch', a
 
 	const link = await createLink(host);
 	const files = [
-		testFile('resumed.bin', 16 * 1024 * 1024),
+		testFile('resumed.bin', 40 * 1024 * 1024),
 		testFile('after.txt', 3_000, 'text/plain')
 	];
 	const total = files.reduce((sum, file) => sum + file.buffer.length, 0);
 	await sendFiles(sender, link, files);
-	await waitForProgress(host, 0.2);
+	await waitForProgress(host, 0.05);
 
 	// From now on no new connection can be made, and the working one drops.
 	await setRelayOnly(sender, true);
@@ -74,8 +79,23 @@ test('reconnecting gives up after 3 minutes, and Try again resumes the batch', a
 	await expect(host.locator('[data-ref="noticeTitle"]')).toHaveText('The connection was lost');
 	await expect(host.getByRole('button', { name: 'Close link' })).toBeVisible();
 	await expect(hostStatus(host)).not.toHaveText('Reconnecting');
-	const written = await progress(host);
-	expect(written).toBeGreaterThanOrEqual(0.2);
+
+	// The host still writes what arrived before the drop (it's authentic). Once that's done, what it has
+	// written is exactly where the batch must resume.
+	await setSlowWrites(host, false);
+	let written = -1;
+	await expect
+		.poll(
+			async () => {
+				const before = written;
+				written = await writtenBytes(host);
+				return written === before;
+			},
+			{ timeout: 30_000, intervals: [1_000] }
+		)
+		.toBe(true);
+	expect(written).toBeGreaterThanOrEqual(0.05 * total);
+	expect(written).toBeLessThan(total);
 
 	// The network is back. Try again continues the same batch: only what the host hadn't written goes out.
 	await setRelayOnly(sender, false);
@@ -88,11 +108,12 @@ test('reconnecting gives up after 3 minutes, and Try again resumes the batch', a
 		() => (window as unknown as { __sentBytes: number }).__sentBytes
 	);
 	// Chunks carry a few bytes of framing and tag each, and control messages add a little more.
-	expect(resent).toBeGreaterThan((1 - written) * total);
-	expect(resent).toBeLessThan((1 - written) * total * 1.01 + 64 * 1024);
+	const missing = total - written;
+	expect(resent).toBeGreaterThan(missing);
+	expect(resent).toBeLessThan(missing * 1.01 + 64 * 1024);
 	test.info().annotations.push({
 		type: 'resume',
-		description: `host had ${(written * 100).toFixed(0)}% written; Try again sent ${(resent / 1e6).toFixed(1)} of ${(total / 1e6).toFixed(1)} MB`
+		description: `host had ${(written / 1e6).toFixed(1)} MB written; Try again sent ${(resent / 1e6).toFixed(1)} of ${(total / 1e6).toFixed(1)} MB`
 	});
 
 	// One copy of each file, whole: a restart from zero would have made a second batch.

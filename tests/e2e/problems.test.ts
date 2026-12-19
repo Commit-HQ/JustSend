@@ -6,7 +6,9 @@ import {
 	folderHost,
 	hostStatus,
 	sendFiles,
+	setSlowWrites,
 	sha256,
+	slowWritesWhenAsked,
 	testFile,
 	waitForProgress
 } from './helpers';
@@ -167,21 +169,10 @@ test('the sender stops halfway: delivered files stay, the partial one goes, and 
 	test.setTimeout(120_000);
 	const hostContext = await folderHost(browser);
 	const senderContext = await browser.newContext();
-	// A slow disk on the host, for the moment of the stop: the cancel then waits behind queued writes
+	// A slow disk on the host from the moment of the stop: the cancel then waits behind queued writes
 	// after the channel has closed, so the host first takes the close for a drop. It must still end up
 	// saying the sender stopped, and keep saying so past the 3 minutes a reconnection may take.
-	await hostContext.addInitScript(() => {
-		const slow = window as unknown as { __slowWrites: boolean };
-		slow.__slowWrites = false;
-		const write = FileSystemWritableFileStream.prototype.write;
-		FileSystemWritableFileStream.prototype.write = async function (
-			this: FileSystemWritableFileStream,
-			...args: Parameters<typeof write>
-		) {
-			if (slow.__slowWrites) await new Promise((resolve) => setTimeout(resolve, 100));
-			return write.apply(this, args);
-		};
-	});
+	await slowWritesWhenAsked(hostContext);
 	await hostContext.clock.install();
 	const host = await hostContext.newPage();
 	const sender = await senderContext.newPage();
@@ -196,7 +187,7 @@ test('the sender stops halfway: delivered files stay, the partial one goes, and 
 	await expect(hostStatus(host)).toHaveText('Receiving files', { timeout: 30_000 });
 	await waitForProgress(host, 0.05);
 
-	await host.evaluate(() => ((window as unknown as { __slowWrites: boolean }).__slowWrites = true));
+	await setSlowWrites(host, true);
 	await sender.getByRole('button', { name: 'Stop' }).click();
 	const confirm = sender.getByRole('group', { name: 'Stop sending?' });
 	// The confirm button ignores a click that comes too soon after arming, as a double-click.
@@ -210,14 +201,15 @@ test('the sender stops halfway: delivered files stay, the partial one goes, and 
 	expect(await rowStates(sender, 'problem')).toEqual(['done', 'cancelled', 'cancelled']);
 
 	// The host: a notice, the link still open, the delivered file kept and the partial one removed.
-	await expect(host.locator('[data-ref="noticeTitle"]')).toHaveText('The sender stopped');
+	// The cancel takes effect after the chunks sent before it (docs/protocol.md §12), on a slow disk.
+	await expect(host.locator('[data-ref="noticeTitle"]')).toHaveText('The sender stopped', {
+		timeout: 30_000
+	});
 	await expect(hostStatus(host)).toHaveText('Ready for more files');
 	await expect(host.getByRole('button', { name: 'Close link' })).toBeVisible();
 	await expect.poll(() => rowStates(host, 'session')).toEqual(['done', 'cancelled', 'cancelled']);
 	await expect.poll(() => folderHashes(host)).toEqual({ 'first.txt': sha256(first.buffer) });
-	await host.evaluate(
-		() => ((window as unknown as { __slowWrites: boolean }).__slowWrites = false)
-	);
+	await setSlowWrites(host, false);
 	await host.clock.fastForward('03:10');
 	await expect(host.locator('[data-ref="noticeTitle"]')).toHaveText('The sender stopped');
 	await expect(hostStatus(host)).toHaveText('Ready for more files');
