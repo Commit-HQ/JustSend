@@ -109,7 +109,7 @@ The worst that abuse can do is use up the day's free quota, which makes JustSend
 
 ## Dark theme only
 
-**Context.** The look is a dark console: near-black surfaces, hairlines, one ion-cyan accent for what is live or actionable, and a beam whose states differ by light, line and shape (`src/styles/tokens.css`, `src/styles/beam.css`).
+**Context.** JustSend is meant to look modern, simple and a little sci-fi, and nothing like Commit's playful apps for kindergartens. The look is a dark console: near-black surfaces, hairlines, one ion-cyan accent for what is live or actionable, and a beam whose states differ by light, line and shape (`src/styles/tokens.css`, `src/styles/beam.css`).
 
 **Decision.** One dark palette, declared with `color-scheme: dark` in the CSS and in every page's `<meta name="color-scheme">`. There is no light variant.
 
