@@ -47,13 +47,15 @@
 					<h2 id="link">The link</h2>
 					<p>
 						When you press <strong>Create link</strong>, your browser makes a new key pair and a
-						random secret, and puts them into a link like this:
+						random secret, and builds a link from a fingerprint of the public key and the secret,
+						like this:
 					</p>
 					<figure class="anatomy">
 						<p class="anatomy-link">
-							<span class="part-quiet">justsend.app/to</span><span class="part-hash">#</span
-							><span class="part-quiet">v1.</span><span class="part-pin">pin</span
-							><span class="part-quiet">.</span><span class="part-secret">secret</span>
+							<span class="part-quiet"><span data-site-host>example.com</span>/to</span
+							><span class="part-hash">#</span><span class="part-quiet">v1.</span
+							><span class="part-pin">pin</span><span class="part-quiet">.</span
+							><span class="part-secret">secret</span>
 						</p>
 						<figcaption class="visually-hidden">The parts of a JustSend link</figcaption>
 						<dl class="anatomy-parts">
@@ -62,8 +64,8 @@
 									<span class="swatch swatch-hash" aria-hidden="true"></span>Everything after #
 								</dt>
 								<dd>
-									Never leaves the browser. Browsers don’t send this part of an address to any
-									server.
+									Never reaches the server. Browsers don’t send this part of an address when they
+									open a page.
 								</dd>
 							</div>
 							<div>
@@ -80,8 +82,9 @@
 						</dl>
 					</figure>
 					<p>
-						The server only ever sees a room id, which both browsers derive from the pin and the
-						secret. That’s enough for the two browsers to find each other, and nothing more.
+						Of the link, the server only ever sees a room id, which both browsers derive from the
+						pin and the secret. That’s enough for the two browsers to find each other, and the pin
+						and the secret can’t be worked out from it.
 					</p>
 				</section>
 
@@ -90,13 +93,18 @@
 					<h2 id="handshake">The handshake</h2>
 					<p>
 						When the sender presses <strong>Send</strong>, the two browsers meet in that room and
-						agree on a key with a post-quantum handshake: HPKE with X-Wing, which combines
-						ML-KEM-768 with X25519. Post-quantum means it is designed to hold up even against future
-						quantum computers.
+						agree on keys with a post-quantum handshake: HPKE with X-Wing, which combines ML-KEM-768
+						with X25519. It stays secure as long as either of the two does, and ML-KEM is designed
+						to hold up against future quantum computers.
 					</p>
 					<p>
 						The handshake mixes in the link’s secret and a fresh random nonce, and both sides
-						confirm they arrived at the same key before a single file moves.
+						confirm they arrived at the same keys before a single file moves.
+					</p>
+					<p>
+						Those keys seal the messages that set up the direct connection, which pass through the
+						server, and every file. WebRTC adds its own encryption underneath, whose key exchange
+						isn’t post-quantum, but the files are already encrypted end to end inside it.
 					</p>
 				</section>
 
@@ -109,9 +117,16 @@
 						WebRTC connection between the two browsers, not through any server.
 					</p>
 					<p>
-						On Chrome and Edge, they’re written straight into a new folder inside the one you
-						picked. On Firefox and Safari, they’re kept in the browser’s private storage until you
-						press <strong>Save</strong>.
+						In browsers that let a page write into a folder you pick, such as Chrome and Edge,
+						they’re written straight into a new folder inside the one you picked. In the others,
+						such as Firefox and Safari, they’re kept in the browser’s private storage, and
+						<strong>Save</strong> puts a copy in your downloads.
+					</p>
+					<p>
+						Files in browser storage stay there while the page is open, saved or not, and
+						<strong>Clear</strong> deletes them at once. Once you close or reload the page, the ones
+						you didn’t save can’t be saved anymore, and JustSend deletes them the next time you open
+						its start page in that browser. The page asks before you leave it.
 					</p>
 				</section>
 
@@ -121,7 +136,8 @@
 					<p>
 						The receiving browser confirms what it has written to disk, and the sender’s page says
 						<strong>Delivered</strong> only once everything is confirmed. If the connection drops,
-						the transfer picks up where it stopped, as long as both pages stay open.
+						the transfer picks up where it stopped, as long as both pages stay open and the
+						connection comes back within three minutes.
 					</p>
 				</section>
 
@@ -143,8 +159,9 @@
 							<span data-icon="server"></span>
 							<p>
 								Whoever runs the site serves its JavaScript, so you’re trusting the site’s operator.
-								That’s why the code is open source and every page shows the exact version it runs,
-								at the bottom.
+								The code is open source, and every page names the version and commit it was built
+								from, at the bottom. A page can’t prove that about itself, though: to remove this
+								trust, run your own copy.
 							</p>
 						</li>
 						<li>
@@ -152,6 +169,13 @@
 							<p>
 								A direct connection shows each side’s IP address to the other, and only after the
 								handshake, so only to someone who holds the link.
+							</p>
+						</li>
+						<li>
+							<span data-icon="eye"></span>
+							<p>
+								To find a direct path, your browser asks Cloudflare’s public STUN server for your
+								public IP address. That server sees your IP address, but nothing about your files.
 							</p>
 						</li>
 						<li>
