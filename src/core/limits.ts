@@ -34,6 +34,12 @@ export const MAX_CONTROL_MESSAGE_BYTES = MAX_FRAME_BYTES - CONTROL_HEADER_BYTES 
 
 /** The sender never has more than this many plaintext bytes sent and not yet acknowledged. */
 export const WINDOW_BYTES = 16 * 1024 * 1024;
+/**
+ * The receiver fails closed (`limit-exceeded`) once more than this many bytes of frames are received and
+ * not yet processed: an honest sender can't exceed one window plus framing, so only one that ignores acks
+ * gets here. A local safeguard, not part of the wire format.
+ */
+export const MAX_BACKLOG_BYTES = 2 * WINDOW_BYTES;
 /** The receiver acknowledges at least this often while frames keep arriving. */
 export const ACK_INTERVAL_BYTES = 1024 * 1024;
 

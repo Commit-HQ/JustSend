@@ -1,14 +1,27 @@
 // The sessions under hostile and unlucky transports: tampering fails closed without a single
 // unauthenticated byte reaching the sink, and slow storage keeps memory bounded on both sides.
 import { describe, expect, it } from 'vitest';
-import { CHUNK_BYTES, DATA_HEADER_BYTES, MAX_FRAME_BYTES, TAG_BYTES, WINDOW_BYTES } from './limits';
+import { randomBytes } from './encoding';
+import { ControlOpener, ControlSealer, decodeControl, encodeControl } from './frames';
+import {
+	CHUNK_BYTES,
+	DATA_HEADER_BYTES,
+	MAX_BACKLOG_BYTES,
+	MAX_FRAME_BYTES,
+	TAG_BYTES,
+	TRANSFER_ID_BYTES,
+	WINDOW_BYTES
+} from './limits';
 import { ReceiverSession } from './receiver';
 import { SenderSession } from './sender';
+import { importFileKey, sealChunk } from './stream';
 import {
 	type Intercept,
 	MemorySink,
 	bytesSource,
 	connect,
+	createTransportPair,
+	handshake,
 	corruptFrame,
 	dropFrame,
 	duplicateFrame,
@@ -218,6 +231,96 @@ describe('flow control', () => {
 		await done;
 		expect(link.stats.maxBuffered['a-to-b']).toBeLessThanOrEqual(512 * 1024 + MAX_FRAME_BYTES);
 		expect(link.stats.maxBuffered['a-to-b']).toBeGreaterThan(256 * 1024);
+	});
+
+	it('fails closed when a sender ignores the window and floods data frames', async () => {
+		// A modified sender, holding the link and real keys, that sends a whole 48 MiB file at once.
+		const pair = await handshake();
+		const keys = pair.sender.keys;
+		let release: () => void = () => undefined;
+		const gate = new Promise<void>((resolve) => (release = resolve));
+		// Storage that never finishes its first write, so nothing is ever acknowledged.
+		const sink = new MemorySink({ beforeWrite: () => gate });
+		const receiver = new ReceiverSession(sink);
+		const events = recordEvents(receiver);
+		const { a, b } = createTransportPair();
+		receiver.attach(b, pair.host.keys);
+		const opener = new ControlOpener(keys.controlReceive);
+		const fromHost: string[] = [];
+		a.listen({
+			message: (frame) =>
+				void opener.open(frame).then((plaintext) => fromHost.push(decodeControl(plaintext).type)),
+			drain: () => undefined,
+			close: () => undefined
+		});
+
+		const size = 48 * 1024 * 1024;
+		const transferId = randomBytes(TRANSFER_ID_BYTES);
+		const manifest = encodeControl({
+			type: 'manifest',
+			transferId,
+			fileCount: 1,
+			firstIndex: 0,
+			entries: [{ name: 'flood', size, type: '', lastModified: 0 }]
+		});
+		a.send(await new ControlSealer(keys.controlSend).seal(manifest));
+		await settle(20);
+		expect(fromHost).toEqual(['ready']);
+
+		const key = await importFileKey(keys.fileBase, transferId, 0, 'encrypt');
+		const plaintext = new Uint8Array(CHUNK_BYTES);
+		const chunks = Math.ceil(size / CHUNK_BYTES);
+		for (let i = 0; i < chunks; i++) {
+			a.send(await sealChunk(key, 0, i, i === chunks - 1, plaintext));
+			await settle(1);
+		}
+		await settle(20);
+		// Every frame is authentic, so without the limit the host would queue all 48 MiB and, once the
+		// write came back, store and acknowledge them. It stopped holding frames at two windows instead.
+		expect(chunks * CHUNK_BYTES).toBeGreaterThan(MAX_BACKLOG_BYTES);
+		expect(events.some((e) => e.type === 'failed')).toBe(false);
+
+		// The stuck write finishes, and only then is the file aborted: never during a write.
+		release();
+		await settle(20);
+		expect(events.find((e) => e.type === 'failed')).toEqual({
+			type: 'failed',
+			code: 'limit-exceeded',
+			fatal: true
+		});
+		expect(receiver.snapshot()).toMatchObject({ phase: 'failed', error: 'limit-exceeded' });
+		// The frames queued behind the stuck write were dropped unread, not written.
+		expect(sink.totalWritten).toBe(CHUNK_BYTES);
+		expect(sink.files.map((f) => f.state)).toEqual(['aborted']);
+		expect(sink.violations).toEqual([]);
+		// It told the sender why and closed the channel.
+		expect(fromHost).toEqual(['ready', 'cancel']);
+		expect(a.closed).toBe(true);
+	});
+
+	it('never mistakes an honest sender for a flood, across a reconnection with a full window', async () => {
+		const size = 48 * 1024 * 1024;
+		let slow = true;
+		const sink = new MemorySink({
+			beforeWrite: () =>
+				slow ? new Promise((resolve) => setTimeout(resolve, 1)) : Promise.resolve()
+		});
+		const sender = new SenderSession();
+		const receiver = new ReceiverSession(sink);
+		const events = recordEvents(receiver);
+		const first = await connect(sender, receiver);
+		const done = nextEvent(sender, 'batch-done');
+		sender.start(patternSource([{ name: 'big', size }]));
+		// Wait until the window is full and the host is holding a window's worth of frames, then drop the
+		// connection: those frames from the dead transport are still queued when the next one comes.
+		while (sender.snapshot().unacknowledgedBytes < WINDOW_BYTES - 2 * CHUNK_BYTES) await settle(1);
+		first.disconnect();
+		await connect(sender, receiver);
+		while (sender.snapshot().unacknowledgedBytes < WINDOW_BYTES - 2 * CHUNK_BYTES) await settle(1);
+		slow = false;
+		expect((await done).type).toBe('batch-done');
+		expect(sink.completed().get('big')?.length).toBe(size);
+		expect(events.some((e) => e.type === 'failed')).toBe(false);
 	});
 
 	it('coalesces acks instead of sending one per chunk when frames queue up', async () => {
