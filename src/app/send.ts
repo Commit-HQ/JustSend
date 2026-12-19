@@ -52,6 +52,7 @@ import { fileSource } from './source';
 import { SpeedMeter } from './speed';
 import {
 	ANSWER_TIMEOUT_MS,
+	CANT_CONNECT_STAY_MS,
 	CONNECT_TIMEOUT_MS,
 	DISCONNECTED_GRACE_MS,
 	RECOVERY_LIMIT_MS,
@@ -121,6 +122,8 @@ export class SendController {
 	#roomDown = false;
 	#lastHealth: Health = 'ok';
 	#unreachableTimer: ReturnType<typeof setTimeout> | null = null;
+	/** Lets go of the room a while after "can't connect", which stays in it (CANT_CONNECT_STAY_MS). */
+	#stayTimer: ReturnType<typeof setTimeout> | null = null;
 	/** This send has had a working connection; failures after it are drops, not "can't connect". */
 	#everConnected = false;
 	#reported = new Set<'ice-ok' | 'ice-failed'>();
@@ -295,6 +298,7 @@ export class SendController {
 	#signalingEnded(end: SignalingEnd): void {
 		this.#signaling = null;
 		this.#clearTimer('answer');
+		this.#clearTimer('stay');
 		if (this.#screen !== 'transfer') return;
 		const snapshot = this.#session?.snapshot() ?? null;
 		// After "Delivered", a room that ends isn't a problem yet: the next Send finds out.
@@ -433,9 +437,11 @@ export class SendController {
 			return this.#showProblem(this.#roomGone);
 		}
 		if (!this.#everConnected && this.#screen === 'transfer') {
-			// The first connection of this send never came up: the networks can't reach each other.
+			// The first connection of this send never came up: the networks can't reach each other. The page
+			// stays in the room, so the host's own timer ends its side with this sender still there and it
+			// says so too; leaving would look like a sender who closed the tab, about which it says nothing.
 			this.#report('ice-failed');
-			return this.#showProblem({ kind: 'cant-connect' });
+			return this.#showProblem({ kind: 'cant-connect' }, { stay: true });
 		}
 		if (this.#recovery || isSending(this.#session?.snapshot() ?? null)) {
 			this.#beginRecovery();
@@ -631,7 +637,9 @@ export class SendController {
 			// The connection stays: the next batch goes over it.
 			this.#picked = [];
 		} else if (this.#screen === 'problem') {
-			// What wasn't delivered, ready to send again or change.
+			// What wasn't delivered, ready to send again or change. A room still held after "can't connect"
+			// is let go: the next Send joins afresh.
+			this.#leaveRoom();
 			this.#picked = this.#undelivered();
 		} else {
 			return;
@@ -642,10 +650,12 @@ export class SendController {
 
 	#retry(): void {
 		if (this.#screen !== 'problem' || !this.#canRetry) return;
+		this.#clearTimer('stay');
 		const session = this.#session;
 		this.#everConnected = false;
 		this.#answerRejoins = 0;
-		this.#notice = null;
+		// A room kept after "can't connect" may be reconnecting, and its notice still holds.
+		if (!this.#roomDown) this.#notice = null;
 		this.#screen = 'transfer';
 		if (session && !this.#sessionFailed && isSending(session.snapshot())) {
 			// The batch never got going (can't connect, busy): it continues on the next connection.
@@ -666,8 +676,11 @@ export class SendController {
 		}
 		this.#speed.reset();
 		this.#startTicker();
+		// Still in the room after "can't connect": rejoining makes the host start a new handshake.
 		this.#connect();
 		this.#syncAnswerTimer();
+		// A socket that dropped meanwhile is still reconnecting: from now, that wait counts again.
+		this.#syncUnreachable();
 		this.#render();
 	}
 
@@ -676,8 +689,11 @@ export class SendController {
 		return this.#batch.filter((_, index) => files?.[index]?.state !== 'done');
 	}
 
-	/** Shows a problem and leaves: the connection and the room are let go. */
-	#showProblem(problem: Problem): void {
+	/**
+	 * Shows a problem and leaves: the connection and the room are let go. With `stay`, the page keeps its
+	 * seat in the room for CANT_CONNECT_STAY_MS, or until Try again uses it or Choose files again lets it go.
+	 */
+	#showProblem(problem: Problem, { stay = false }: { stay?: boolean } = {}): void {
 		this.#problem = problem;
 		this.#canRetry = senderCanRetry(problem);
 		this.#screen = 'problem';
@@ -685,14 +701,29 @@ export class SendController {
 		this.#clearTimer('answer');
 		this.#clearTimer('unreachable');
 		this.#retireLink();
-		const signaling = this.#signaling;
-		this.#signaling = null;
-		signaling?.close();
 		this.#connection = 'idle';
 		this.#notice = null;
 		this.#roomGone = null;
-		this.#roomDown = false;
+		if (stay && this.#signaling && !this.#signaling.done) {
+			// The socket's own state (down, health) is still tracked, for Try again.
+			this.#clearTimer('stay');
+			this.#stayTimer = setTimeout(() => {
+				this.#stayTimer = null;
+				if (this.#screen === 'problem') this.#leaveRoom();
+			}, CANT_CONNECT_STAY_MS);
+		} else {
+			this.#leaveRoom();
+		}
 		this.#render();
+	}
+
+	/** Lets go of the room, if the page is still in it. */
+	#leaveRoom(): void {
+		this.#clearTimer('stay');
+		const signaling = this.#signaling;
+		this.#signaling = null;
+		signaling?.close();
+		this.#roomDown = false;
 	}
 
 	#stopped(): boolean {
@@ -731,13 +762,14 @@ export class SendController {
 		}
 	}
 
-	#clearTimer(which: 'rejoin' | 'attempt' | 'deadline' | 'answer' | 'unreachable'): void {
+	#clearTimer(which: 'rejoin' | 'attempt' | 'deadline' | 'answer' | 'unreachable' | 'stay'): void {
 		const timers = {
 			rejoin: this.#rejoinTimer,
 			attempt: this.#attemptTimer,
 			deadline: this.#deadline,
 			answer: this.#answerTimer,
-			unreachable: this.#unreachableTimer
+			unreachable: this.#unreachableTimer,
+			stay: this.#stayTimer
 		};
 		const timer = timers[which];
 		if (timer !== null) clearTimeout(timer);
@@ -745,6 +777,7 @@ export class SendController {
 		else if (which === 'attempt') this.#attemptTimer = null;
 		else if (which === 'deadline') this.#deadline = null;
 		else if (which === 'answer') this.#answerTimer = null;
-		else this.#unreachableTimer = null;
+		else if (which === 'unreachable') this.#unreachableTimer = null;
+		else this.#stayTimer = null;
 	}
 }

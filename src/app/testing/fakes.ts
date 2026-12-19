@@ -85,6 +85,91 @@ export class FakeSignaling implements Signaling {
 	}
 }
 
+/**
+ * Puts a host page's and a sender page's fake Room clients in one room, as the Room would
+ * (docs/signaling.md): it relays signals both ways, and tells the host when the sender joins, rejoins
+ * with the same token (`returning`, a new peer id) or leaves. Each delivery is a microtask of its own, so a
+ * page never hears the other's answer in the middle of its own call, as over a real socket.
+ */
+export class FakeRoom {
+	#host: FakeSignaling | null = null;
+	#sender: FakeSignaling | null = null;
+	#peers = 0;
+	/** The sender's current peer id. */
+	peer = '';
+
+	/** The host's client claims the room. */
+	claim(host: FakeSignaling): void {
+		this.#host = host;
+		const send = host.send.bind(host);
+		host.send = (frame) => {
+			const sent = send(frame);
+			const { type, to, data } = frame as SentFrame;
+			const sender = this.#sender;
+			if (sent && type === 'signal' && to === this.peer && sender) {
+				this.#deliver(() => sender.frame({ type: 'signal', from: 'host', data: data as string }));
+			}
+			return sent;
+		};
+		host.claimed(this.#sender?.ready ? this.peer : null);
+	}
+
+	/** The sender's client joins, and keeps its seat through rejoins until it closes. */
+	join(sender: FakeSignaling): void {
+		this.#sender = sender;
+		const send = sender.send.bind(sender);
+		sender.send = (frame) => {
+			const sent = send(frame);
+			const { type, data } = frame as SentFrame;
+			const peer = this.peer;
+			if (sent && type === 'signal') {
+				this.#toHost({ type: 'signal', from: peer, data: data as string });
+			}
+			return sent;
+		};
+		const rejoin = sender.rejoin.bind(sender);
+		sender.rejoin = () => {
+			rejoin();
+			this.#toHost({ type: 'peer-left', peer: this.peer });
+			this.#seat(sender, true);
+		};
+		const close = sender.close.bind(sender);
+		sender.close = () => {
+			const wasIn = !sender.done;
+			close();
+			if (wasIn) this.#toHost({ type: 'peer-left', peer: this.peer });
+		};
+		this.#seat(sender, false);
+	}
+
+	/** The sender's page goes away with its socket, as when its tab is closed. */
+	leave(): void {
+		const sender = this.#sender;
+		if (!sender || sender.done) return;
+		sender.done = true;
+		sender.ready = false;
+		this.#toHost({ type: 'peer-left', peer: this.peer });
+	}
+
+	#seat(sender: FakeSignaling, returning: boolean): void {
+		const peer = `sender${String(++this.#peers).padStart(2, '0')}`;
+		this.peer = peer;
+		this.#deliver(() => {
+			sender.joined();
+			this.#host?.frame({ type: 'peer-joined', peer, returning });
+		});
+	}
+
+	#toHost(frame: Extract<SignalingEvent, { type: 'frame' }>['frame']): void {
+		const host = this.#host;
+		if (host) this.#deliver(() => host.frame(frame));
+	}
+
+	#deliver(run: () => void): void {
+		queueMicrotask(run);
+	}
+}
+
 export class FakeLink implements Link {
 	open = false;
 	closed = false;
