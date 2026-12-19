@@ -69,6 +69,9 @@ interface Attachment {
 type Outcome = { kind: 'done' } | { kind: 'cancel'; reason: CancelReason };
 const HISTORY = 16;
 
+/** Writers whose close() resolved: their files are complete and must never be aborted. */
+const closedWriters = new WeakSet<FileWriter>();
+
 export class ReceiverSession {
 	readonly #emitter = new Emitter();
 	readonly #sink: Sink;
@@ -296,7 +299,7 @@ export class ReceiverSession {
 		if (batch && equalBytes(batch.transferId, transferId)) {
 			if (batch.phase === 'receiving') {
 				attachment.stream = null;
-				this.#sendControl({
+				this.#sendOn(attachment, {
 					type: 'resume-from',
 					transferId,
 					fileIndex: batch.current,
@@ -309,15 +312,17 @@ export class ReceiverSession {
 				});
 				return;
 			}
-			if (batch.phase === 'done') return this.#sendControl({ type: 'batch-done', transferId });
+			if (batch.phase === 'done')
+				return this.#sendOn(attachment, { type: 'batch-done', transferId });
 			if (batch.cancelReason)
-				return this.#sendControl({ type: 'cancel', transferId, reason: batch.cancelReason });
+				return this.#sendOn(attachment, { type: 'cancel', transferId, reason: batch.cancelReason });
 		}
 		const outcome = this.#history.get(toBase64Url(transferId));
-		if (outcome?.kind === 'done') return this.#sendControl({ type: 'batch-done', transferId });
+		if (outcome?.kind === 'done')
+			return this.#sendOn(attachment, { type: 'batch-done', transferId });
 		if (outcome?.kind === 'cancel')
-			return this.#sendControl({ type: 'cancel', transferId, reason: outcome.reason });
-		this.#sendControl({ type: 'unknown-transfer', transferId });
+			return this.#sendOn(attachment, { type: 'cancel', transferId, reason: outcome.reason });
+		this.#sendOn(attachment, { type: 'unknown-transfer', transferId });
 	}
 
 	async #handleCancel(transferId: Bytes, reason: CancelReason): Promise<void> {
@@ -359,8 +364,14 @@ export class ReceiverSession {
 
 		try {
 			if (!batch.writer) {
-				batch.writer = await this.#sink.create({ name: file.entry.name, size: file.entry.size });
-				file.storedName = batch.writer.name;
+				const writer = await this.#sink.create({ name: file.entry.name, size: file.entry.size });
+				if (this.#batch !== batch || batch.phase !== 'receiving') {
+					// Cancelled while the file was being created: it never gets a byte.
+					await writer.abort().catch(() => undefined);
+					return;
+				}
+				batch.writer = writer;
+				file.storedName = writer.name;
 				file.state = 'active';
 			}
 			if (length > 0) await batch.writer.write(chunkIndex * CHUNK_BYTES, plaintext);
@@ -373,13 +384,16 @@ export class ReceiverSession {
 		file.confirmedBytes += length;
 
 		if (last) {
+			const writer = batch.writer;
 			try {
-				await batch.writer.close();
+				await writer.close();
 			} catch (error) {
 				return this.#sinkFailed(batch, error);
 			}
-			if (this.#batch !== batch || batch.phase !== 'receiving') return;
+			closedWriters.add(writer);
 			file.state = 'done';
+			// Cancelled while closing: the file is complete all the same, and stays.
+			if (this.#batch !== batch || batch.phase !== 'receiving') return;
 			batch.writer = null;
 			const fileIndex = batch.current++;
 			batch.written = 0;
@@ -434,8 +448,10 @@ export class ReceiverSession {
 		batch.writer = null;
 		for (const file of batch.files) if (file.state !== 'done') file.state = 'aborted';
 		if (writer) {
-			// Queued behind any write in progress, so abort never overlaps a write (the sink contract).
-			const abort = () => writer.abort().catch(() => undefined);
+			// Queued behind any write or close in progress, so abort never overlaps one (the sink contract),
+			// and skipped if that close completed the file.
+			const abort = () =>
+				closedWriters.has(writer) ? undefined : writer.abort().catch(() => undefined);
 			this.#inbox = this.#inbox.then(abort);
 		}
 	}

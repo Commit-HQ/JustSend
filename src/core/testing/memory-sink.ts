@@ -22,6 +22,10 @@ export interface MemorySinkOptions {
 	availableBytes?: number;
 	/** Awaited before every write resolves: make the sink slow or pause it. */
 	beforeWrite?: (file: MemoryFile, offset: number, length: number) => Promise<void>;
+	/** Awaited before create() resolves. */
+	beforeCreate?: (name: string) => Promise<void>;
+	/** Awaited before close() resolves. */
+	beforeClose?: (file: MemoryFile) => Promise<void>;
 	/** Rejects one write with this code: the first that would cross `atByte` total bytes written. */
 	failWrite?: { code: SinkErrorCode; atByte: number };
 }
@@ -57,6 +61,7 @@ export class MemorySink implements Sink {
 	}
 
 	async create(file: { name: string; size: number }): Promise<FileWriter> {
+		await this.#options.beforeCreate?.(file.name);
 		// Like a real sink: sanitize lightly and de-duplicate.
 		const base = file.name.replace(/[/\\]/g, '_') || 'file';
 		let name = base;
@@ -101,12 +106,17 @@ export class MemorySink implements Sink {
 			},
 			async close(): Promise<void> {
 				enter('close');
-				if (entry.state !== 'open') sink.violations.push(`${name}: close after ${entry.state}`);
-				if (entry.written !== entry.size)
-					sink.violations.push(`${name}: closed at ${entry.written} of ${entry.size}`);
-				entry.state = 'closed';
-				sink.log.push(`close ${name}`);
-				busy = false;
+				try {
+					await sink.#options.beforeClose?.(entry);
+					if (entry.state !== 'open') sink.violations.push(`${name}: close after ${entry.state}`);
+					if (entry.written !== entry.size) {
+						sink.violations.push(`${name}: closed at ${entry.written} of ${entry.size}`);
+					}
+					entry.state = 'closed';
+					sink.log.push(`close ${name}`);
+				} finally {
+					busy = false;
+				}
 			},
 			async abort(): Promise<void> {
 				if (busy) sink.violations.push(`${name}: abort overlapped another call`);

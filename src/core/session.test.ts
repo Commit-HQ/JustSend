@@ -271,6 +271,49 @@ describe('refusal, cancel and errors', () => {
 		expect(receiver.snapshot().phase).toBe('cancelled');
 	});
 
+	it('keeps a file whose close was already under way when the receiver cancelled', async () => {
+		let release: () => void = () => undefined;
+		const gate = new Promise<void>((resolve) => (release = resolve));
+		let closing: () => void = () => undefined;
+		const closeStarted = new Promise<void>((resolve) => (closing = resolve));
+		const sink = new MemorySink({
+			beforeClose: () => {
+				closing();
+				return gate;
+			}
+		});
+		const { sender, receiver } = await setup(sink);
+		sender.start(bytesSource([{ name: 'a', data: new Uint8Array(10) }]));
+		await closeStarted;
+		receiver.cancel();
+		release();
+		await settle();
+		expect(sink.files[0]!.state).toBe('closed');
+		expect(sink.violations).toEqual([]);
+		expect(receiver.snapshot().files[0]!.state).toBe('done');
+	});
+
+	it('removes a file that was still being created when the receiver cancelled', async () => {
+		let release: () => void = () => undefined;
+		const gate = new Promise<void>((resolve) => (release = resolve));
+		let creating: () => void = () => undefined;
+		const createStarted = new Promise<void>((resolve) => (creating = resolve));
+		const sink = new MemorySink({
+			beforeCreate: () => {
+				creating();
+				return gate;
+			}
+		});
+		const { sender, receiver } = await setup(sink);
+		sender.start(bytesSource([{ name: 'a', data: new Uint8Array(10) }]));
+		await createStarted;
+		receiver.cancel();
+		release();
+		await settle();
+		expect(sink.files.map((f) => f.state)).toEqual(['aborted']);
+		expect(sink.violations).toEqual([]);
+	});
+
 	it.each(['storage-full', 'permission-lost', 'io'] as const)(
 		'fails the batch on a %s storage error, and stays usable',
 		async (code) => {
