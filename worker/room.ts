@@ -241,11 +241,14 @@ export class Room extends DurableObject<Env> {
 			}
 		}
 		socket.att.state = 'active';
-		save(socket);
 		const sender = this.sender();
 		// The sender in the room is the one the host had before, back on a new connection while the host's
 		// own socket was away: its direct connection may still be open. Only when true, like in peer-joined.
 		const returning = sender !== undefined && sender.att.tokenHash === socket.att.lastSender;
+		// From here on the host deals with whoever holds the seat, even a sender that joined while the host
+		// was away: that sender's next connection is then known as the same page, and an older page's isn't.
+		if (sender) socket.att.lastSender = sender.att.tokenHash;
+		save(socket);
 		send(socket.ws, {
 			type: 'claimed',
 			iceServers: iceServers(this.env.ICE_SERVERS),

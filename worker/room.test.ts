@@ -306,6 +306,35 @@ describe('a sender', () => {
 			expect(back.claimed).not.toHaveProperty('returning');
 		});
 
+		it('takes a sender who joined while the host was away as the one it has, from the reclaim on', async () => {
+			const { roomId, hostToken } = await bothDropped();
+			const token = randomToken();
+			const other = await Client.sender(roomId, token);
+			const back = await Client.host(roomId, hostToken);
+			expect(back.claimed.peer).toBe(other.joined.peerId);
+			// That sender's socket blips: its next connection is the same page.
+			other.client.close();
+			expect(await back.client.next()).toEqual({ type: 'peer-left', peer: other.joined.peerId });
+			const again = await Client.sender(roomId, token);
+			expect(await back.client.next()).toEqual({
+				type: 'peer-joined',
+				peer: again.joined.peerId,
+				returning: true
+			});
+		});
+
+		it('does not take the sender from before the host was away for the one it has now', async () => {
+			const { roomId, hostToken, token: before } = await bothDropped();
+			const other = await Client.sender(roomId);
+			const back = await Client.host(roomId, hostToken);
+			expect(back.claimed.peer).toBe(other.joined.peerId);
+			// The sender from before presses Send while the current one's socket is down.
+			other.client.close();
+			expect(await back.client.next()).toEqual({ type: 'peer-left', peer: other.joined.peerId });
+			const older = await Client.sender(roomId, before);
+			expect(await back.client.next()).toEqual({ type: 'peer-joined', peer: older.joined.peerId });
+		});
+
 		it('is remembered in the row only while the host is away, in the write that says so', async () => {
 			const { roomId, hostToken } = await bothDropped();
 			const away = await row(roomId);

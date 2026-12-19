@@ -76,7 +76,7 @@ The Room answers a successful claim with:
 }
 ```
 
-`returning` in `claimed` means the same as in `peer-joined` (below): `peer` is the sender page the host had before, on a new connection it made while the host's socket was away. That happens when both sockets drop at once, as on one shared network that loses its internet for a moment, or on a deploy, which closes every socket, and the sender gets back first. The host keeps a direct connection that is still open with that page, and addresses its signals to the new peer id. The field was added after `claimed` itself: a browser that doesn't know it treats the sender as new and starts a handshake, which is the safe default.
+`returning` in `claimed` means the same as in `peer-joined` (below): `peer` is the sender page the host had before, on a new connection it made while the host's socket was away. That happens when both sockets drop at once, as on one shared network that loses its internet for a moment, and the sender gets back first. It needs the Room to have seen the host's socket close: a Room that Cloudflare resets (on a deploy, only one still active when the update's deferral window runs out) may not have, and then the host starts over with a handshake, which is safe. The host keeps a direct connection that is still open with that page, and addresses its signals to the new peer id. The field was added after `claimed` itself: a browser that doesn't know it treats the sender as new and starts a handshake, which is the safe default.
 
 Then, in any order:
 
@@ -95,7 +95,7 @@ The host receives:
 { "type": "signal", "from": "<peerId>", "data": "<string>" }
 ```
 
-- `returning: true` says the sender that joined has the same token as the sender before it: the same page on a new connection, either taking over its own seat or coming back after its old socket closed. Its direct connection to the host may still be open, so the host keeps a working channel with it rather than starting over. The field is left out otherwise, so the frame is unchanged for every other join, and a browser that doesn't know it treats the join as new.
+- `returning: true` says the sender that joined has the same token as the sender before it: the same page on a new connection, either taking over its own seat or coming back after its old socket closed. After the host reclaims the room, the sender then in it counts as the one before, even if it joined while the host was away; a page that sent before that doesn't. Its direct connection to the host may still be open, so the host keeps a working channel with it rather than starting over. The field is left out otherwise, so the frame is unchanged for every other join, and a browser that doesn't know it treats the join as new.
 - "The sender before it" is the last sender that joined while the host was in the room. The Room keeps its token hash in the host socket's attachment, and carries it to the next host socket on a reclaim. When the host's socket drops, the hash also goes into the room's row, in the same write that marks the host away, so a host that comes back after a real drop still knows it; the write that marks the host back removes it from the row. A sender that joins while the host is away doesn't change it, since there is no one to tell and nothing is written for a join.
 - A peer id is 8 base64url characters. `to` and `peer` must have that shape or the frame is a `bad-message`.
 - A `signal` or `kick` for anyone but the current sender is dropped silently (that sender may have just left or been replaced).
