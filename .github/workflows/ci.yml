@@ -24,8 +24,7 @@ jobs:
       - run: npx playwright install --with-deps chromium firefox webkit
       - run: npm run validate
 
-  # The production build, served locally the way Cloudflare serves it: the suite in Chromium, and the
-  # cross-browser project's transfers between Chromium and Firefox or WebKit.
+  # The production build in Chromium, served locally the way Cloudflare serves it.
   e2e:
     runs-on: ubuntu-latest
     steps:
@@ -35,11 +34,32 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium firefox webkit
-      - run: npm run test:e2e
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e -- --project=chromium
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: playwright-traces
+          path: test-results/
+          retention-days: 7
+
+  # Transfers between Chromium and Firefox or WebKit. They pass on macOS but haven't run on Linux runners
+  # yet, where WebKit's WebRTC is an unknown, so until they have, a failure here doesn't fail the run.
+  e2e-cross-browser:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium firefox webkit
+      - run: npm run test:e2e -- --project=cross-browser
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-traces-cross-browser
           path: test-results/
           retention-days: 7
