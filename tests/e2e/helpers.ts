@@ -94,6 +94,46 @@ export async function exposePeers(context: BrowserContext): Promise<void> {
 	});
 }
 
+/**
+ * New RTCPeerConnections in the page use relay candidates only while `window.__relayOnly` is true. With no
+ * TURN server there are none, so no new connection can be made: a network that blocks every direct path.
+ */
+export async function relayOnlyWhenAsked(
+	context: BrowserContext,
+	initially = false
+): Promise<void> {
+	await context.addInitScript((initially) => {
+		const Original = window.RTCPeerConnection;
+		const flag = window as unknown as { __relayOnly: boolean };
+		flag.__relayOnly = initially;
+		window.RTCPeerConnection = class extends Original {
+			constructor(config?: RTCConfiguration) {
+				super(flag.__relayOnly ? { ...config, iceTransportPolicy: 'relay' } : config);
+			}
+		};
+	}, initially);
+}
+
+/** Sets `window.__relayOnly` in the page (see relayOnlyWhenAsked). */
+export async function setRelayOnly(page: Page, on: boolean): Promise<void> {
+	await page.evaluate((value) => {
+		(window as unknown as { __relayOnly: boolean }).__relayOnly = value;
+	}, on);
+}
+
+/** Counts the bytes the page sends on its data channels, as `window.__sentBytes`. */
+export async function countSentBytes(context: BrowserContext): Promise<void> {
+	await context.addInitScript(() => {
+		const counter = window as unknown as { __sentBytes: number };
+		counter.__sentBytes = 0;
+		const send = RTCDataChannel.prototype.send;
+		RTCDataChannel.prototype.send = function (this: RTCDataChannel, data: never) {
+			counter.__sentBytes += (data as ArrayBufferView).byteLength;
+			send.call(this, data);
+		};
+	});
+}
+
 /** Closes the page's newest RTCPeerConnection, as a dropped connection would end it. */
 export async function closeNewestPeer(page: Page): Promise<void> {
 	await page.evaluate(() => {
