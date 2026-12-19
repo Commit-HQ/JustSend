@@ -1,0 +1,244 @@
+/* Buttons, the progress bar, the busy spinner and the two-step confirm. Every control is at least 44px
+   in both directions. Hover, press and focus each look different, so any combination shows. */
+
+.btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.5rem;
+	min-block-size: var(--target);
+	min-inline-size: var(--target);
+	padding: 0 1.125rem;
+	border: 1px solid transparent;
+	border-radius: var(--radius);
+	background: none;
+	color: var(--text);
+	font: inherit;
+	font-size: 0.9375rem;
+	font-weight: 500;
+	line-height: 1.2;
+	letter-spacing: -0.005em;
+	text-decoration: none;
+	white-space: nowrap;
+	cursor: pointer;
+	user-select: none;
+	transition:
+		background-color 0.15s,
+		border-color 0.15s,
+		color 0.15s,
+		box-shadow 0.2s;
+
+	@media (prefers-reduced-motion: no-preference) {
+		transition:
+			background-color 0.15s,
+			border-color 0.15s,
+			color 0.15s,
+			box-shadow 0.2s,
+			scale 0.12s var(--ease-out);
+
+		&:active:not([aria-disabled='true']) {
+			scale: 0.97;
+		}
+	}
+}
+
+.btn-primary {
+	background: var(--accent);
+	color: var(--accent-ink);
+	box-shadow:
+		inset 0 1px 0 rgb(255 255 255 / 0.35),
+		0 8px 24px -12px var(--accent-a40);
+
+	&:hover {
+		background: var(--accent-hi);
+		box-shadow:
+			inset 0 1px 0 rgb(255 255 255 / 0.35),
+			0 10px 32px -10px var(--accent-a40);
+	}
+}
+
+.btn-secondary {
+	background: rgb(255 255 255 / 0.035);
+	border-color: var(--line-2);
+
+	&:hover {
+		background: rgb(255 255 255 / 0.07);
+		border-color: var(--line-3);
+	}
+}
+
+.btn-ghost {
+	color: var(--text-2);
+
+	&:hover {
+		color: var(--text);
+		background: rgb(255 255 255 / 0.05);
+	}
+}
+
+.btn-danger {
+	background: var(--warm-a08);
+	border-color: var(--warm-a30);
+	color: var(--warm);
+
+	&:hover {
+		background: var(--warm-a14);
+		border-color: var(--warm-a60);
+	}
+}
+
+.btn-lg {
+	min-block-size: 3.25rem;
+	padding-inline: 1.75rem;
+	border-radius: 12px;
+	font-size: 1rem;
+}
+
+.btn-sm {
+	padding-inline: 0.875rem;
+	font-size: 0.875rem;
+}
+
+.btn-block {
+	inline-size: 100%;
+}
+
+.btn[aria-disabled='true'] {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+
+.btn[data-busy='true'] {
+	opacity: 1;
+	cursor: progress;
+}
+
+/* An icon-only button: the icon is small, the target isn't. */
+.icon-button {
+	display: inline-grid;
+	place-items: center;
+	inline-size: var(--target);
+	block-size: var(--target);
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius);
+	background: none;
+	color: var(--text-3);
+	cursor: pointer;
+	transition:
+		background-color 0.15s,
+		color 0.15s;
+
+	&:hover {
+		background: rgb(255 255 255 / 0.06);
+		color: var(--text);
+	}
+}
+
+/* Copy turns into Copied: the icon swaps too, so it isn't colour alone. */
+.swap-icon {
+	display: inline-grid;
+
+	& > .icon {
+		grid-area: 1 / 1;
+		transition: opacity 0.15s;
+	}
+
+	& > .icon:last-child {
+		opacity: 0;
+	}
+
+	[data-copied] & > .icon:first-child {
+		opacity: 0;
+	}
+
+	[data-copied] & > .icon:last-child {
+		opacity: 1;
+	}
+}
+
+/* The spinner inside a busy button. Without motion, the "Creating link…" label carries it alone. */
+.spinner {
+	display: none;
+	inline-size: 1rem;
+	block-size: 1rem;
+	border: 2px solid currentColor;
+	border-inline-end-color: transparent;
+	border-radius: 50%;
+	opacity: 0.8;
+
+	[data-busy='true'] > & {
+		display: inline-block;
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		animation: spin 0.8s linear infinite;
+	}
+}
+
+@keyframes spin {
+	to {
+		rotate: 1turn;
+	}
+}
+
+/* The batch's progress: a native <progress>, styled. Its fill isn't animated, only redrawn per frame. */
+.progress {
+	display: block;
+	inline-size: 100%;
+	block-size: 4px;
+	appearance: none;
+	border: 0 solid;
+	border-radius: 999px;
+	background: var(--line-2);
+	overflow: clip;
+	color: var(--accent);
+}
+
+.progress::-webkit-progress-bar {
+	background: transparent;
+}
+
+.progress::-webkit-progress-value {
+	border-radius: 999px;
+	background: linear-gradient(90deg, var(--accent-a40), var(--accent));
+	box-shadow: 0 0 12px var(--accent-a40);
+}
+
+.progress::-moz-progress-bar {
+	border-radius: 999px;
+	background: linear-gradient(90deg, var(--accent-a40), var(--accent));
+	box-shadow: 0 0 12px var(--accent-a40);
+}
+
+/* The two-step confirm for destructive actions. */
+.confirm {
+	display: inline-flex;
+	align-items: center;
+}
+
+.confirm-asking {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 0.375rem;
+
+	@media (prefers-reduced-motion: no-preference) {
+		animation: rise 0.18s var(--ease-out);
+	}
+}
+
+.confirm-question {
+	margin-inline-end: 0.375rem;
+	font-size: 0.875rem;
+	font-weight: 500;
+	color: var(--warm);
+}
+
+@keyframes rise {
+	from {
+		opacity: 0;
+		translate: 0 3px;
+	}
+}

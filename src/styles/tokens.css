@@ -1,0 +1,69 @@
+/* The design tokens. Dark only: a near-black with a faint blue cast, quiet greys, hairlines, one luminous
+   ion-cyan accent for what is live or actionable, and a restrained warm tone for problems. Text colours
+   meet WCAG AA on every surface (text-3, the faintest, is 5.4:1 on surface-2). */
+:root {
+	color-scheme: dark;
+
+	--font-sans:
+		'Geist Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif, 'Apple Color Emoji',
+		'Segoe UI Emoji', 'Noto Color Emoji';
+	--font-mono:
+		'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, Consolas, monospace, 'Apple Color Emoji',
+		'Segoe UI Emoji', 'Noto Color Emoji';
+
+	/* Surfaces, from the page up. */
+	--bg: #07090d;
+	--surface: #0b0e14;
+	--surface-2: #10141b;
+	--surface-3: #161b24;
+
+	/* Hairlines. */
+	--line: rgb(150 175 215 / 0.1);
+	--line-2: rgb(150 175 215 / 0.16);
+	--line-3: rgb(150 175 215 / 0.28);
+
+	/* Text. */
+	--text: #e7ecf4;
+	--text-2: #a4aebf;
+	--text-3: #828da0;
+	/* Settled, finished things: calm, not lit. */
+	--calm: #c4cedd;
+
+	/* The accent: live or actionable, nothing else. */
+	--accent: #5fe1ff;
+	--accent-hi: #a3eeff;
+	--accent-ink: #03161c;
+	--accent-a06: rgb(95 225 255 / 0.06);
+	--accent-a12: rgb(95 225 255 / 0.12);
+	--accent-a24: rgb(95 225 255 / 0.24);
+	--accent-a40: rgb(95 225 255 / 0.4);
+
+	/* Problems. */
+	--warm: #f2b36f;
+	--warm-a08: rgb(242 179 111 / 0.08);
+	--warm-a14: rgb(242 179 111 / 0.14);
+	--warm-a30: rgb(242 179 111 / 0.3);
+	--warm-a60: rgb(242 179 111 / 0.6);
+
+	--radius-s: 6px;
+	--radius: 10px;
+	--radius-l: 16px;
+
+	--ease-out: cubic-bezier(0.22, 0.8, 0.24, 1);
+	--ease-in-out: cubic-bezier(0.62, 0, 0.32, 1);
+
+	/* Every control is at least this big, for fingers. */
+	--target: 44px;
+	--page-gutter: clamp(1rem, 5vw, 2rem);
+}
+
+/* Windows High Contrast and other forced palettes: keep hairlines and the accent visible as real borders. */
+@media (forced-colors: active) {
+	:root {
+		--line: CanvasText;
+		--line-2: CanvasText;
+		--line-3: CanvasText;
+		--accent: Highlight;
+		--warm: Mark;
+	}
+}

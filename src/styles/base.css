@@ -1,0 +1,250 @@
+/* The page: reset, type, the dotted background, focus, the header and the footer. */
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+/* Components set their own display; the hidden attribute must still win. */
+[hidden] {
+	display: none !important;
+}
+
+html {
+	background: var(--bg);
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+	scroll-padding-block-end: 7rem;
+}
+
+body {
+	margin: 0;
+	min-block-size: 100dvh;
+	display: grid;
+	grid-template-rows: auto 1fr auto;
+	color: var(--text);
+	font-family: var(--font-sans);
+	font-size: 1rem;
+	line-height: 1.55;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+	overflow-wrap: break-word;
+	-webkit-tap-highlight-color: transparent;
+}
+
+/* A faint dot grid with a little light from above, fading out towards the edges. Fixed, so it doesn't
+   scroll, and behind everything. */
+body::before {
+	content: '';
+	position: fixed;
+	inset: 0;
+	z-index: -1;
+	pointer-events: none;
+	background:
+		radial-gradient(ellipse 60% 42% at 50% -6%, rgb(95 225 255 / 0.07), transparent 72%),
+		radial-gradient(circle, rgb(150 175 215 / 0.16) 0.9px, transparent 1.3px) 0 0 / 22px 22px;
+	mask-image: radial-gradient(ellipse 85% 70% at 50% 28%, #000 25%, transparent 100%);
+}
+
+h1,
+h2,
+h3 {
+	text-wrap: balance;
+}
+
+p,
+li {
+	text-wrap: pretty;
+}
+
+/* A heading only takes focus when a screen changes; it isn't a control, so it needs no ring. */
+h1:focus {
+	outline: none;
+}
+
+a {
+	color: inherit;
+	text-decoration-color: var(--line-3);
+	text-underline-offset: 0.22em;
+	text-decoration-thickness: 1px;
+	transition:
+		color 0.15s,
+		text-decoration-color 0.15s;
+}
+
+a:hover {
+	color: var(--text);
+	text-decoration-color: currentColor;
+}
+
+:where(a, button, input, summary, [tabindex]):focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 3px;
+}
+
+::selection {
+	background: var(--accent-a40);
+	color: var(--text);
+}
+
+.mono {
+	font-family: var(--font-mono);
+}
+
+.icon {
+	inline-size: 1.125rem;
+	block-size: 1.125rem;
+	flex: none;
+}
+
+[data-icon] {
+	display: inline-flex;
+	flex: none;
+}
+
+/* Hidden on screen, kept for screen readers (and visible again when something inside takes focus). */
+.visually-hidden:where(:not(:focus-within, :active)) {
+	position: absolute !important;
+	inline-size: 1px !important;
+	block-size: 1px !important;
+	margin: -1px !important;
+	padding: 0 !important;
+	overflow: hidden !important;
+	clip-path: inset(50%) !important;
+	white-space: nowrap !important;
+	border: 0 !important;
+}
+
+/* Small mono capitals for metadata. */
+.label {
+	margin: 0;
+	font-family: var(--font-mono);
+	font-size: 0.6875rem;
+	font-weight: 500;
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	color: var(--text-3);
+}
+
+/* The header: the wordmark, and one quiet link. */
+.site-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+	inline-size: 100%;
+	max-inline-size: 72rem;
+	margin-inline: auto;
+	padding: max(0.75rem, env(safe-area-inset-top)) var(--page-gutter) 0.75rem;
+}
+
+.wordmark {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.625rem;
+	min-block-size: var(--target);
+	font-size: 1.0625rem;
+	font-weight: 600;
+	letter-spacing: -0.02em;
+	text-decoration: none;
+	color: var(--text);
+}
+
+.glyph {
+	inline-size: 1.75rem;
+	block-size: 1rem;
+	overflow: visible;
+}
+
+.glyph-beam {
+	stroke: var(--line-3);
+	stroke-width: 1.5;
+}
+
+.glyph-you {
+	fill: var(--accent);
+}
+
+.glyph-peer {
+	fill: none;
+	stroke: var(--text-2);
+	stroke-width: 1.5;
+}
+
+.site-nav a {
+	display: inline-flex;
+	align-items: center;
+	min-block-size: var(--target);
+	padding-inline: 0.25rem;
+	font-size: 0.875rem;
+	color: var(--text-2);
+	text-decoration: none;
+}
+
+.site-nav a:hover,
+.site-nav a[aria-current='page'] {
+	color: var(--text);
+}
+
+/* The footer: which build this is, the source, and the plain pages. */
+.site-footer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.25rem 1.5rem;
+	inline-size: 100%;
+	max-inline-size: 72rem;
+	margin-inline: auto;
+	padding: 1.5rem var(--page-gutter) max(1.25rem, env(safe-area-inset-bottom));
+	font-size: 0.8125rem;
+	color: var(--text-3);
+}
+
+.site-footer .build {
+	margin: 0;
+}
+
+.site-footer .build .mono {
+	font-size: 0.75rem;
+	color: var(--text-2);
+}
+
+.footer-nav {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	column-gap: 1.25rem;
+}
+
+.footer-nav a {
+	display: inline-flex;
+	align-items: center;
+	min-block-size: var(--target);
+	color: var(--text-2);
+	text-decoration: none;
+}
+
+.footer-nav a:hover,
+.footer-nav a[aria-current='page'] {
+	color: var(--text);
+}
+
+.footer-nav .license {
+	font-family: var(--font-mono);
+	font-size: 0.6875rem;
+	letter-spacing: 0.04em;
+	color: var(--text-3);
+}
+
+@media (max-width: 40rem) {
+	.site-footer {
+		justify-content: center;
+		text-align: center;
+	}
+
+	.footer-nav {
+		justify-content: center;
+	}
+}
