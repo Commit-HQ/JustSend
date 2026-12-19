@@ -27,6 +27,13 @@ export function h<K extends keyof HTMLElementTagNameMap>(
 	return element;
 }
 
+/** A `type="button"` button with a text label that runs `onClick`. */
+export function button(className: string, text: string, onClick: () => void): HTMLButtonElement {
+	const element = h('button', { class: className, text, attrs: { type: 'button' } });
+	element.addEventListener('click', onClick);
+	return element;
+}
+
 /** The element marked `data-ref="name"` inside `root`. Missing markup is a bug, so it throws. */
 export function ref<T extends Element = HTMLElement>(root: ParentNode, name: string): T {
 	const found = root.querySelector<T>(`[data-ref="${name}"]`);

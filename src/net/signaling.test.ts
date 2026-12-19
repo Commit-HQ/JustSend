@@ -123,7 +123,7 @@ describe('the signaling client', () => {
 		expect(latest().sent).toEqual([JSON.stringify({ type: 'join', token: TOKEN })]);
 		latest().receive(joined);
 		expect(client.ready).toBe(true);
-		expect(events).toEqual([{ type: 'ready', frame: joined, again: false }]);
+		expect(events).toEqual([{ type: 'ready', frame: joined }]);
 	});
 
 	it('claims as the host', () => {
@@ -163,7 +163,7 @@ describe('the signaling client', () => {
 		latest().open();
 		expect(JSON.parse(latest().sent[0]!)).toEqual({ type: 'join', token: TOKEN });
 		latest().receive(joined);
-		expect(events.at(-1)).toEqual({ type: 'ready', frame: joined, again: true });
+		expect(events.at(-1)).toEqual({ type: 'ready', frame: joined });
 		// Ready again resets the backoff.
 		latest().drop(1001);
 		clock.advance(1_000);
@@ -288,7 +288,7 @@ describe('the signaling client', () => {
 		expect(sockets).toHaveLength(3);
 		latest().open();
 		latest().receive(joined);
-		expect(events.at(-1)).toEqual({ type: 'ready', frame: joined, again: true });
+		expect(events.at(-1)).toEqual({ type: 'ready', frame: joined });
 	});
 
 	it('reconnects with the same token after rate-limited, which ends only the socket', () => {

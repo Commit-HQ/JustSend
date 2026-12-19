@@ -6,6 +6,7 @@ import {
 	hostPhase,
 	hostSessionView,
 	rowState,
+	storedNames,
 	type Connection,
 	type HostBatch,
 	type HostSessionState
@@ -18,7 +19,6 @@ function file(partial: Partial<FileProgress> & { name: string; size: number }): 
 function snapshot(phase: ReceiverPhase, files: FileProgress[]): SessionSnapshot<ReceiverPhase> {
 	return {
 		phase,
-		attached: true,
 		transferId: 'id',
 		files,
 		totalBytes: files.reduce((sum, f) => sum + f.size, 0),
@@ -43,9 +43,12 @@ function state(overrides: Partial<HostSessionState> = {}): HostSessionState {
 	};
 }
 
-const receiving: HostBatch = {
-	seq: 1,
-	snapshot: snapshot('receiving', [
+function batchOf(snapshot: SessionSnapshot<ReceiverPhase>): HostBatch {
+	return { seq: 1, snapshot, names: storedNames(snapshot.files) };
+}
+
+const receiving = batchOf(
+	snapshot('receiving', [
 		file({ name: 'a.txt', size: 10, storedName: 'a.txt', confirmedBytes: 10, state: 'done' }),
 		file({
 			name: 'b:c.txt',
@@ -56,7 +59,7 @@ const receiving: HostBatch = {
 		}),
 		file({ name: 'd\u202Etxt.exe', size: 5 })
 	])
-};
+);
 
 describe('the receive page’s phase', () => {
 	const table: [HostBatch | null, Connection, string][] = [
@@ -69,10 +72,10 @@ describe('the receive page’s phase', () => {
 		[receiving, 'connecting', 'reconnecting'],
 		// Gave up reconnecting: the batch waits, but nothing happens.
 		[receiving, 'idle', 'waiting'],
-		[{ seq: 1, snapshot: snapshot('done', []) }, 'open', 'received'],
-		[{ seq: 1, snapshot: snapshot('done', []) }, 'connecting', 'received'],
-		[{ seq: 1, snapshot: snapshot('cancelled', []) }, 'idle', 'waiting'],
-		[{ seq: 1, snapshot: snapshot('failed', []) }, 'open', 'waiting']
+		[batchOf(snapshot('done', [])), 'open', 'received'],
+		[batchOf(snapshot('done', [])), 'connecting', 'received'],
+		[batchOf(snapshot('cancelled', [])), 'idle', 'waiting'],
+		[batchOf(snapshot('failed', [])), 'open', 'waiting']
 	];
 	for (const [batch, connection, phase] of table) {
 		it(`is ${phase} with ${batch?.snapshot.phase ?? 'no batch'} and ${connection}`, () => {
@@ -123,7 +126,7 @@ describe('the receive page’s rows', () => {
 
 	it('have no totals between batches', () => {
 		const view = hostSessionView(
-			state({ batch: { seq: 1, snapshot: snapshot('done', []) }, connection: 'open' })
+			state({ batch: batchOf(snapshot('done', [])), connection: 'open' })
 		);
 		expect(view.screen === 'session' && view.stats).toBeNull();
 	});
@@ -151,14 +154,14 @@ describe('the receive page from a real transfer', () => {
 		);
 		await nextEvent(receiver, 'manifest');
 		const during = hostPhase({
-			batch: { seq: 1, snapshot: receiver.snapshot() },
+			batch: batchOf(receiver.snapshot()),
 			connection: 'open'
 		});
 		expect(during).toBe('receiving');
 		await done;
 		await settle();
 		const view = hostSessionView(
-			state({ batch: { seq: 1, snapshot: receiver.snapshot() }, connection: 'open' })
+			state({ batch: batchOf(receiver.snapshot()), connection: 'open' })
 		);
 		if (view.screen !== 'session') throw new Error('not a session');
 		expect(view.phase).toBe('received');

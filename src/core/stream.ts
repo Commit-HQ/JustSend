@@ -1,5 +1,5 @@
 // One file as an age-style STREAM of AES-256-GCM chunks (docs/protocol.md §8).
-import { type Bytes, readU64, u32, viewOf, writeU64 } from './encoding';
+import { type Bytes, concat, readU64, u32, viewOf, writeU64 } from './encoding';
 import { CoreError } from './errors';
 import { FRAME_DATA } from './frames';
 import { importAesKey, kdfFromKey } from './kdf';
@@ -61,10 +61,7 @@ export async function sealChunk(
 		plaintext
 	);
 	// The one copy per chunk: WebCrypto can't write behind a header we reserve.
-	const frame = new Uint8Array(DATA_HEADER_BYTES + sealed.byteLength);
-	frame.set(header);
-	frame.set(new Uint8Array(sealed), DATA_HEADER_BYTES);
-	return frame;
+	return concat(header, new Uint8Array(sealed));
 }
 
 export interface DataHeader {

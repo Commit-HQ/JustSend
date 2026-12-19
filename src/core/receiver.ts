@@ -1,6 +1,6 @@
 // The receiving side of a transfer: verify every chunk, write it, acknowledge it, and send receipts
 // (docs/protocol.md §10–12). No byte reaches the sink before its tag verifies.
-import { type Bytes, equalBytes, toBase64Url } from './encoding';
+import { type Bytes, asBytes, equalBytes, toBase64Url } from './encoding';
 import { CoreError, type CoreErrorCode, asCoreError } from './errors';
 import {
 	type CancelReason,
@@ -146,7 +146,6 @@ export class ReceiverSession {
 		if (!batch) {
 			return {
 				phase: this.#fatal ? 'failed' : 'idle',
-				attached: this.#attachment !== null,
 				transferId: null,
 				files: [],
 				totalBytes: 0,
@@ -163,7 +162,6 @@ export class ReceiverSession {
 		}));
 		return {
 			phase: this.#fatal ? 'failed' : batch.phase,
-			attached: this.#attachment !== null,
 			transferId: toBase64Url(batch.transferId),
 			files,
 			totalBytes: batch.totalBytes,
@@ -208,10 +206,7 @@ export class ReceiverSession {
 	async #process(frame: Uint8Array, attachment: Attachment): Promise<void> {
 		if (this.#flooded || this.#superseded(attachment) || this.#fatal) return;
 		try {
-			const bytes =
-				frame.buffer instanceof ArrayBuffer
-					? (frame as Uint8Array<ArrayBuffer>)
-					: new Uint8Array(frame);
+			const bytes = asBytes(frame);
 			if (bytes[0] === FRAME_CONTROL) {
 				const message = decodeControl(await attachment.opener.open(bytes));
 				attachment.controlCount++;

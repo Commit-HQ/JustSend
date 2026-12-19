@@ -43,13 +43,8 @@
 	}
 }
 
+/* Styled as a .label, whose colour the states below change. */
 .beam-label {
-	font-family: var(--font-mono);
-	font-size: 0.6875rem;
-	font-weight: 500;
-	letter-spacing: 0.1em;
-	text-transform: uppercase;
-	color: var(--text-3);
 	transition: color 0.4s;
 }
 

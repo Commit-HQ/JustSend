@@ -99,6 +99,11 @@ export function concat(...parts: readonly Uint8Array[]): Bytes {
 	return out;
 }
 
+/** `bytes` itself when a plain ArrayBuffer backs it, as WebCrypto needs, and a copy otherwise. */
+export function asBytes(bytes: Uint8Array): Bytes {
+	return bytes.buffer instanceof ArrayBuffer ? (bytes as Bytes) : new Uint8Array(bytes);
+}
+
 /** A copy that owns its own ArrayBuffer of exactly the right size. */
 export function copyBytes(bytes: Uint8Array): Bytes {
 	const out = new Uint8Array(bytes.length);

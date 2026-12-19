@@ -194,11 +194,9 @@ export class Room extends DurableObject<Env> {
 			}
 			case 'kick': {
 				const sender = this.sender();
-				if (sender?.att.peer === frame.peer) {
-					this.close(sender, CLOSE.kicked, 'kicked by the host');
-					send(socket.ws, { type: 'peer-left', peer: frame.peer });
-				}
-				return;
+				if (sender?.att.peer !== frame.peer) return;
+				this.close(sender, CLOSE.kicked, 'kicked by the host');
+				return this.left(sender.ws, sender.att);
 			}
 			case 'close':
 				return this.end(CLOSE.hostClosed, null);
@@ -212,7 +210,6 @@ export class Room extends DurableObject<Env> {
 		if (!row) {
 			row = {
 				tokenHash: hash,
-				createdAt: now,
 				expiresAt: now + LIMITS.roomLifetimeMs,
 				hostAwaySince: null
 			};
@@ -224,7 +221,7 @@ export class Room extends DurableObject<Env> {
 			return this.fail(socket, 'room-taken', 'the room belongs to another host');
 		} else {
 			reclaim = true;
-			const older = this.active('host').filter((other) => other.ws !== socket.ws);
+			const older = this.active('host', socket.ws);
 			// Whoever knew who sent last hands it on: the socket being replaced, or, after a host socket that
 			// dropped, the row. Without this, a sender whose socket dropped at the same moment (one shared
 			// network, or a deploy closing every socket) would look new, and the host would drop the direct
@@ -303,7 +300,7 @@ export class Room extends DurableObject<Env> {
 				return this.fail(socket, 'busy', 'another sender is in the room');
 			// The same sender on a new connection (its network changed): the new socket takes the seat.
 			this.close(current, CLOSE.replaced, 'replaced by a newer connection');
-			if (host) send(host.ws, { type: 'peer-left', peer: current.att.peer });
+			await this.left(current.ws, current.att);
 		}
 		// The same page as the sender before it, whether that one's socket is still here (a takeover) or
 		// already gone (a reconnection after a clean close). Its direct connection may well still be open.
@@ -444,9 +441,10 @@ export class Room extends DurableObject<Env> {
 		return this.active('sender', except)[0];
 	}
 
-	private fail(socket: Socket, code: ErrorCode, message: string): void {
+	/** Refuses this socket. An expired room isn't refused one socket at a time: it ends (`end`). */
+	private fail(socket: Socket, code: Exclude<ErrorCode, 'expired'>, message: string): void {
 		send(socket.ws, { type: 'error', code, message });
-		this.close(socket, code === 'expired' ? CLOSE.expired : CLOSE.fatal, code);
+		this.close(socket, CLOSE.fatal, code);
 	}
 
 	private close(socket: Socket, code: number, reason: string): void {

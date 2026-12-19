@@ -87,9 +87,9 @@ export class FileList {
 	/** Set when a remove button is pressed, to keep focus in the list after its row goes. */
 	#refocusAt: number | null = null;
 
-	constructor(handlers: ListHandlers = {}, label = 'Files') {
+	constructor(handlers: ListHandlers = {}) {
 		this.#handlers = handlers;
-		this.element = h('ul', { class: 'file-list', attrs: { 'aria-label': label } });
+		this.element = h('ul', { class: 'file-list', attrs: { 'aria-label': 'Files' } });
 	}
 
 	render(files: readonly FileRow[], mode: ListMode): void {

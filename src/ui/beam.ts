@@ -56,7 +56,7 @@ export function createBeam(peer: string, direction: 'in' | 'out'): Beam {
 			'span',
 			{ class: 'beam-node', attrs: { 'data-node': who } },
 			h('span', { class: 'beam-dot' }),
-			h('span', { class: 'beam-label', text: label })
+			h('span', { class: 'label beam-label', text: label })
 		);
 	const track = h(
 		'span',

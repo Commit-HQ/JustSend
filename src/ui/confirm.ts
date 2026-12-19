@@ -55,7 +55,6 @@ export function createConfirm(options: ConfirmOptions): Confirm {
 	const disarm = (focusTrigger: boolean) => {
 		asking.hidden = true;
 		trigger.hidden = false;
-		delete element.dataset.armed;
 		if (focusTrigger) trigger.focus();
 	};
 
@@ -63,7 +62,6 @@ export function createConfirm(options: ConfirmOptions): Confirm {
 		armedAt = performance.now();
 		trigger.hidden = true;
 		asking.hidden = false;
-		element.dataset.armed = '';
 		// Focus the safe answer: a stray Enter or tap cancels rather than destroys.
 		cancel.focus();
 	});

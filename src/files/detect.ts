@@ -1,5 +1,5 @@
 // Which kind of place this browser can put received files in, found by feature detection only.
-import { sessionLockName, STORAGE_ROOT } from './constants';
+import { removeSessionFolder, sessionLockName, STORAGE_ROOT } from './constants';
 import { isNamed } from './errors';
 import { OpfsWorker } from './opfs-client';
 
@@ -54,13 +54,7 @@ async function probeWorker(): Promise<StorageMode> {
 			return isNamed(error, 'SecurityError') ? 'private-window' : 'unsupported';
 		} finally {
 			worker?.terminate();
-			try {
-				const root = await navigator.storage.getDirectory();
-				const all = await root.getDirectoryHandle(STORAGE_ROOT);
-				await all.removeEntry(folder, { recursive: true });
-			} catch {
-				// Never created, or the purge will get it.
-			}
+			await removeSessionFolder(folder);
 		}
 	};
 	// The probe's folder is locked like a session's, so a purge in another tab leaves it alone meanwhile.

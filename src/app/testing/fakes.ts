@@ -62,7 +62,7 @@ export class FakeSignaling implements Signaling {
 	}
 	joined(hostPresent = true): void {
 		const frame: JoinedFrame = { type: 'joined', peerId: 'senderAA', iceServers: [], hostPresent };
-		this.emit({ type: 'ready', frame, again: false });
+		this.emit({ type: 'ready', frame });
 	}
 	claimed(peer: string | null = null, returning = false): void {
 		const frame: ClaimedFrame = {
@@ -72,7 +72,7 @@ export class FakeSignaling implements Signaling {
 			peer,
 			returning
 		};
-		this.emit({ type: 'ready', frame, again: false });
+		this.emit({ type: 'ready', frame });
 	}
 	frame(frame: Extract<SignalingEvent, { type: 'frame' }>['frame']): void {
 		this.emit({ type: 'frame', frame });

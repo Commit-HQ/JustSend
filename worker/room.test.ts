@@ -22,7 +22,6 @@ function age(roomId: string, ms: number): Promise<void> {
 		if (!current) throw new Error('no room');
 		state.storage.kv.put('room', {
 			...current,
-			createdAt: current.createdAt - ms,
 			expiresAt: current.expiresAt - ms,
 			hostAwaySince: current.hostAwaySince === null ? null : current.hostAwaySince - ms
 		});

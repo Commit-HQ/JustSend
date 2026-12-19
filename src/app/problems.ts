@@ -1,7 +1,7 @@
 // What each thing that can go wrong means for the person, on each page. Pure, so every mapping is tested.
 
 import type { CoreErrorCode } from '../core';
-import type { SignalingEnd } from '../net';
+import type { Health, SignalingEnd } from '../net';
 import { nextUtcMidnight } from '../ui/format';
 import type { Problem } from '../ui/view';
 
@@ -133,6 +133,17 @@ export function isConnectionNotice(problem: Problem | null): boolean {
 			problem.kind === 'server-unreachable' ||
 			(problem.kind === 'failed' && problem.detail === CONNECTION_LOST))
 	);
+}
+
+/**
+ * The notice while the socket to the Room keeps failing to reconnect. With a direct connection open, files
+ * keep moving whatever the cause; without one, being offline is the likelier cause, and the person can do
+ * something about it.
+ */
+export function noticeForRetrying(health: Health, channelOpen: boolean): Problem {
+	return health === 'offline' && !channelOpen
+		? { kind: 'offline' }
+		: { kind: 'server-unreachable' };
 }
 
 /**

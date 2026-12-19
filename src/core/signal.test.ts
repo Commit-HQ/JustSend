@@ -1,20 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { fromBase64Url, toBase64Url } from './encoding';
-import { CoreError } from './errors';
 import { MAX_ROOM_DATA_CHARS, MAX_SIGNAL_PAYLOAD_BYTES } from './limits';
-import { handshake, flipBit } from './testing';
+import { codeOf, handshake, flipBit } from './testing';
 
 const text = (s: string) => new TextEncoder().encode(s);
-
-async function codeOf(promise: Promise<unknown>): Promise<string> {
-	try {
-		await promise;
-		return 'ok';
-	} catch (error) {
-		expect(error).toBeInstanceOf(CoreError);
-		return (error as CoreError).code;
-	}
-}
 
 describe('sealed signaling', () => {
 	it('opens messages in order, in both directions', async () => {

@@ -6,6 +6,7 @@ import {
 	CONNECTION_LOST,
 	hostProblemForEnd,
 	isConnectionNotice,
+	noticeForRetrying,
 	problemForFailure,
 	senderCanRetry,
 	senderProblemForEnd
@@ -121,5 +122,16 @@ describe('what can be retried', () => {
 		expect(isConnectionNotice({ kind: 'failed', detail: 'io' })).toBe(false);
 		expect(isConnectionNotice({ kind: 'permission-lost' })).toBe(false);
 		expect(isConnectionNotice(null)).toBe(false);
+	});
+});
+
+describe('the notice while the Room can’t be reached', () => {
+	it('says offline only when no direct connection carries the files', () => {
+		expect(noticeForRetrying('offline', false)).toEqual({ kind: 'offline' });
+		expect(noticeForRetrying('offline', true)).toEqual({ kind: 'server-unreachable' });
+		for (const health of ['ok', 'busy'] as const) {
+			expect(noticeForRetrying(health, false)).toEqual({ kind: 'server-unreachable' });
+			expect(noticeForRetrying(health, true)).toEqual({ kind: 'server-unreachable' });
+		}
 	});
 });

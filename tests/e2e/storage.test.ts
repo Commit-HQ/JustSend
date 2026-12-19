@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
+import { sha256 } from './helpers';
 
 // The browser-storage Worker in the production build, under public/_headers' CSP and Trusted Types, as
 // Cloudflare would serve it: it starts through the one allowed policy, writes a file into the origin
@@ -35,8 +35,6 @@ function complaints(page: Page): string[] {
 	page.on('requestfailed', (request) => found.push(`failed ${request.url()}`));
 	return found;
 }
-
-const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 test('the storage Worker writes a file and the page saves it, under the CSP', async ({ page }) => {
 	const worker = builtWorker();

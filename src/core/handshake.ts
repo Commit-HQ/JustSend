@@ -4,7 +4,15 @@ import { CipherSuite, ExportOnly, HkdfSha256 } from '@hpke/core';
 import { XWing } from '@hpke/hybridkem-x-wing';
 import { type Bytes, concat, copyBytes, equalBytes, randomBytes, viewOf } from './encoding';
 import { CoreError, asCoreError } from './errors';
-import { encodeLabeled, importAesKey, importHkdfKey, importHmacKey, kdf, labeledHash } from './kdf';
+import {
+	encodeLabeled,
+	importAesKey,
+	importHkdfKey,
+	importHmacKey,
+	kdf,
+	kdfFromKey,
+	labeledHash
+} from './kdf';
 import { type LinkParts, pinFor, roomIdFor } from './link';
 import {
 	CONFIRM_BYTES,
@@ -189,18 +197,38 @@ export async function deriveKeyMaterial(
 ): Promise<KeyMaterial> {
 	const transcriptHash = await labeledHash('transcript', hello, initBody);
 	const session = await kdf(secret, exported, 'session', transcriptHash);
-	const sub = (purpose: string) => kdf(null, session, purpose);
+	const base = await importHkdfKey(session);
+	const sub = (purpose: string) => kdfFromKey(base, purpose);
+	const [
+		senderConfirm,
+		hostConfirm,
+		signalS2H,
+		signalH2S,
+		controlS2H,
+		controlH2S,
+		fileBase,
+		verificationCode
+	] = await Promise.all([
+		sub('sender confirm'),
+		sub('host confirm'),
+		sub('signal s2h'),
+		sub('signal h2s'),
+		sub('control s2h'),
+		sub('control h2s'),
+		sub('file base'),
+		sub('verification code')
+	]);
 	return {
 		transcriptHash,
 		session,
-		senderConfirm: await sub('sender confirm'),
-		hostConfirm: await sub('host confirm'),
-		signalS2H: await sub('signal s2h'),
-		signalH2S: await sub('signal h2s'),
-		controlS2H: await sub('control s2h'),
-		controlH2S: await sub('control h2s'),
-		fileBase: await sub('file base'),
-		verificationCode: await sub('verification code')
+		senderConfirm,
+		hostConfirm,
+		signalS2H,
+		signalH2S,
+		controlS2H,
+		controlH2S,
+		fileBase,
+		verificationCode
 	};
 }
 

@@ -18,7 +18,6 @@ export interface FileProgress {
 
 export interface SessionSnapshot<Phase extends string> {
 	readonly phase: Phase;
-	readonly attached: boolean;
 	/** base64url, or null before the first batch. */
 	readonly transferId: string | null;
 	readonly files: readonly FileProgress[];

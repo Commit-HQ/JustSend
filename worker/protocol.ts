@@ -186,7 +186,6 @@ export function countFrame(count: FrameCount, now: number): FrameCount | null {
 export interface RoomRow {
 	/** base64url SHA-256 of the host's token. */
 	tokenHash: string;
-	createdAt: number;
 	expiresAt: number;
 	/** When the host's last socket dropped without `close`, or null while it is connected. */
 	hostAwaySince: number | null;

@@ -12,8 +12,8 @@ export { Stats } from './stats';
 const ROOM_PATH = /^\/api\/rooms\/([^/]*)$/;
 
 async function room(request: Request, env: Env, roomId: string): Promise<Response> {
-	const checked = await checkUpgrade(request, roomId, env);
-	if (!checked.ok) return checked.response;
+	const refused = await checkUpgrade(request, roomId, env);
+	if (refused) return refused;
 	try {
 		// A broken ICE_SERVERS is a deployment mistake: refuse here rather than in the middle of a claim.
 		iceServers(env.ICE_SERVERS);
@@ -21,7 +21,7 @@ async function room(request: Request, env: Env, roomId: string): Promise<Respons
 		return error('internal', 500);
 	}
 	try {
-		return await env.ROOM.get(env.ROOM.idFromName(checked.roomId)).fetch(request);
+		return await env.ROOM.get(env.ROOM.idFromName(roomId)).fetch(request);
 	} catch {
 		return capacity();
 	}

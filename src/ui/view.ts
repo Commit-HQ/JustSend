@@ -68,8 +68,7 @@ export type ReceivePhase = 'waiting' | 'connecting' | 'receiving' | 'reconnectin
 export type ReceiveView =
 	| {
 			screen: 'start';
-			/** 'none': this browser can't receive at all (no folder access and no usable storage). */
-			storage: StorageKind | 'none';
+			storage: StorageKind;
 			/** Between pressing Create link and the session: the button shows it's busy. */
 			creating: boolean;
 	  }
@@ -105,7 +104,6 @@ export type SendView =
 	| {
 			screen: 'pick';
 			files: FileRow[];
-			totalBytes: number;
 			/** No more files can be added to this transfer. */
 			limitReached: boolean;
 			/** Files just picked that weren't added because the transfer was full, and the most it takes. */

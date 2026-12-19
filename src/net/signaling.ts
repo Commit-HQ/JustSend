@@ -5,6 +5,7 @@
 // Everything the browser provides (the socket, timers, the health check) comes in through the options, so
 // the reconnection rules are tested in Node with fakes.
 
+import { randomBytes, toBase64Url } from '../core/encoding';
 import {
 	type ClaimedFrame,
 	type JoinedFrame,
@@ -70,8 +71,8 @@ export type SignalingEnd =
 	| { kind: 'unavailable'; health: 'busy' | 'offline' | 'failed' };
 
 export type SignalingEvent =
-	/** `claimed` or `joined`. `again` is true on every one after the first: a reconnection. */
-	| { type: 'ready'; frame: ClaimedFrame | JoinedFrame; again: boolean }
+	/** `claimed` or `joined`. */
+	| { type: 'ready'; frame: ClaimedFrame | JoinedFrame }
 	/** Any other frame. */
 	| { type: 'frame'; frame: Exclude<ServerFrame, ClaimedFrame | JoinedFrame | { type: 'error' }> }
 	/** The socket dropped after it was ready (or the Room rate-limited it); the client is reconnecting. */
@@ -217,11 +218,10 @@ export class SignalingClient {
 			const frame = parseServerFrame(event.data);
 			if (!frame) return;
 			if (frame.type === 'claimed' || frame.type === 'joined') {
-				const again = this.#everReady;
 				this.#ready = true;
 				this.#everReady = true;
 				this.#failures = 0;
-				this.#emit({ type: 'ready', frame, again });
+				this.#emit({ type: 'ready', frame });
 			} else if (frame.type === 'error') {
 				// The Room closes the socket right after any error. Only `rate-limited` leaves the room as it
 				// was: it is about this socket's frames, so a new socket carries on where it left off.
@@ -238,10 +238,9 @@ export class SignalingClient {
 	}
 
 	/** The current socket is gone, closed by the Room, the network, or the keepalive. */
-	#lost(code: number, wasReady = this.#ready): void {
-		this.#socket = null;
-		this.#ready = false;
-		this.#clearPing();
+	#lost(code: number): void {
+		const wasReady = this.#ready;
+		this.#retire();
 		if (this.#done) return;
 		if (code >= FINAL_CLOSE_MIN && code <= FINAL_CLOSE_MAX) {
 			this.#end({ kind: 'closed', code });
@@ -311,9 +310,7 @@ export class SignalingClient {
 			if (this.#socket !== socket) return;
 			// No pong (or anything else) for two intervals: the socket is dead even if it doesn't know yet.
 			if (this.#clock.now() - this.#lastHeard > 2 * this.#pingMs) {
-				const wasReady = this.#ready;
-				this.#retire();
-				this.#lost(1006, wasReady);
+				this.#lost(1006);
 				return;
 			}
 			try {
@@ -372,8 +369,5 @@ export function roomUrl(
 
 /** A fresh 32-byte token as 43 base64url characters. */
 export function newToken(): string {
-	const bytes = crypto.getRandomValues(new Uint8Array(32));
-	let binary = '';
-	for (const byte of bytes) binary += String.fromCharCode(byte);
-	return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+	return toBase64Url(randomBytes(32));
 }

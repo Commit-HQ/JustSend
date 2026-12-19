@@ -53,6 +53,7 @@ import {
 	CONNECTION_LOST,
 	hostProblemForEnd,
 	isConnectionNotice,
+	noticeForRetrying,
 	noticeForView,
 	problemForFailure
 } from './problems';
@@ -61,6 +62,7 @@ import {
 	hostPhase,
 	hostSessionView,
 	isReceiving,
+	storedNames,
 	type Connection,
 	type HostBatch,
 	type HostSessionState
@@ -71,11 +73,9 @@ import {
 	DISCONNECTED_GRACE_MS,
 	RECOVERY_LIMIT_MS,
 	ROOM_HOST_GRACE_MS,
-	TICK_MS
+	TICK_MS,
+	Timeout
 } from './timing';
-
-/** Where files go: a FolderSink or a BrowserSink, which add saving, clearing and permissions. */
-type AppSink = Sink;
 
 /** Lets the receiver's cancel reach the sender over the channel before the connection is closed. */
 const CLOSE_DELAY_MS = 500;
@@ -102,7 +102,7 @@ export interface ReceiveDeps extends PageDeps {
 		canPickFolder(): boolean;
 		detect(): Promise<StorageMode>;
 		/** Opens the folder picker or browser storage. Called inside the click, with nothing before it. */
-		open(): Promise<AppSink | null>;
+		open(): Promise<Sink | null>;
 		purgeLeftovers(): Promise<unknown>;
 	};
 }
@@ -126,11 +126,6 @@ export function startReceive(ui: Mounted<ReceiveView>, actions: ReceiveActions):
 	void controller.init();
 }
 
-interface Recovery {
-	readonly since: number;
-	attempt: number;
-}
-
 /** The current connection, and the peer id its signals go to: a returning sender's new one. */
 interface LinkEntry {
 	peer: string;
@@ -142,17 +137,17 @@ export class ReceiveController {
 	readonly #deps: ReceiveDeps;
 
 	#screen: 'start' | 'session' | 'ended' = 'start';
-	#storage: StorageKind | 'none';
+	#storage: StorageKind;
 	#creating = false;
 	#ended: Problem | null = null;
-	#sink: AppSink | null = null;
+	/** Where files go: a FolderSink or a BrowserSink. */
+	#sink: Sink | null = null;
 
 	// One link: its identity, the Room, and the transfer session.
 	#generation = 0;
 	#handshake: HostHandshake | null = null;
 	#receiver: ReceiverSession | null = null;
 	#signaling: Signaling | null = null;
-	#closing = false;
 	#linkText = '';
 	#expiresAt = 0;
 	#iceServers: RTCIceServer[] = [];
@@ -161,28 +156,29 @@ export class ReceiveController {
 	#link: LinkEntry | null = null;
 	#connection: Connection = 'idle';
 	#notice: Problem | null = null;
-	#recovery: Recovery | null = null;
-	#retryTimer: ReturnType<typeof setTimeout> | null = null;
-	#helloTimer: ReturnType<typeof setTimeout> | null = null;
-	#deadline: ReturnType<typeof setTimeout> | null = null;
+	#recovery: { attempt: number } | null = null;
+	readonly #retryTimer = new Timeout();
+	readonly #helloTimer = new Timeout();
+	readonly #deadline = new Timeout();
 
 	// The handshake budget: tokens left, when they were last topped up, and a held-back handshake.
 	#tokens = HANDSHAKE_BURST;
 	#tokensAt = 0;
-	#heldTimer: ReturnType<typeof setTimeout> | null = null;
+	readonly #heldTimer = new Timeout();
 	/** The last peer kicked, so a burst of bad inits from one socket costs one kick. */
 	#kicked: string | null = null;
 
 	// The Room, when it can't be reached: since when, what /api/health said, and why the link must end
 	// once no channel is open.
-	#lostTimer: ReturnType<typeof setTimeout> | null = null;
+	readonly #lostTimer = new Timeout();
 	#lastHealth: Health = 'ok';
 	#roomLost: Problem | null = null;
 
-	// Files: rows of earlier batches, and the current batch's number.
+	// Files: rows of earlier batches, and the current batch's number and names.
 	#earlier: FileRow[] = [];
 	#seq = 0;
 	#hasBatch = false;
+	#names: readonly string[] = [];
 	/** The current batch's rows as last drawn, frozen into #earlier when the next batch starts. */
 	#lastRows: FileRow[] = [];
 	#saved = new Set<string>();
@@ -224,7 +220,7 @@ export class ReceiveController {
 	// --- Actions ---
 
 	#createLink(): void {
-		if (this.#screen !== 'start' || this.#creating || this.#storage === 'none') return;
+		if (this.#screen !== 'start' || this.#creating) return;
 		// First thing in the click: the folder picker needs the click's user activation, and Firefox asks
 		// for persistent storage only during one.
 		const opening = this.#deps.storage.open();
@@ -259,7 +255,6 @@ export class ReceiveController {
 
 	#closeLink(): void {
 		if (this.#screen !== 'session') return;
-		this.#closing = true;
 		// Cancels the file in progress and tells the sender, then ends the room for everyone.
 		this.#receiver?.cancel();
 		this.#finish({ kind: 'stopped', by: 'you' }, CLOSE_DELAY_MS);
@@ -361,7 +356,6 @@ export class ReceiveController {
 		const generation = ++this.#generation;
 		const sink = this.#sink;
 		if (!sink) return;
-		this.#closing = false;
 		this.#peer = null;
 		this.#connection = 'idle';
 		this.#roomLost = null;
@@ -404,43 +398,30 @@ export class ReceiveController {
 					this.#creating = false;
 				}
 				// Back in the room: whatever was said about reaching it is over.
-				this.#clearTimer('lost');
+				this.#lostTimer.clear();
 				this.#roomLost = null;
 				this.#lastHealth = 'ok';
 				if (this.#notice?.kind === 'offline' || this.#notice?.kind === 'server-unreachable') {
 					this.#notice = null;
 				}
-				this.#peer = frame.peer;
-				const current = this.#link;
-				if (frame.peer && current?.link.open && (current.peer === frame.peer || frame.returning)) {
-					// Back after a blip: a live channel with the same sender carries on untouched. When the
-					// sender's socket dropped too and it came back first, it has a new peer id, and the Room says
-					// it is the same page (`returning`): its signals now go to and come from the new id.
-					current.peer = frame.peer;
-				} else if (frame.peer) {
-					this.#requestHandshake();
-				}
+				// After a blip, a live channel with the sender carries on untouched. When the sender's socket
+				// dropped too and it came back first, it has a new peer id, and the Room says it is the same
+				// page (`returning`).
+				if (frame.peer) this.#senderArrived(frame.peer, frame.returning);
+				else this.#peer = null;
 				break;
 			}
 			case 'frame': {
 				const frame = event.frame;
 				if (frame.type === 'peer-joined') {
-					this.#peer = frame.peer;
-					const current = this.#link;
-					if (frame.returning && current?.link.open) {
-						// The same sender page on a new socket, as after a network blip: its channel is still
-						// open and carries on, its signals now coming from and going to the new peer id. If its
-						// connection had died instead, it closed it first, and that ends this side too, which
-						// starts a handshake below (#linkEnded).
-						current.peer = frame.peer;
-					} else {
-						this.#requestHandshake();
-					}
+					// A returning sender whose connection had died closed it before rejoining, and that ended
+					// this side too (#linkEnded): with no open channel, it gets a handshake like a new one.
+					this.#senderArrived(frame.peer, frame.returning);
 				} else if (frame.type === 'peer-left') {
 					if (this.#peer !== frame.peer) return;
 					this.#peer = null;
-					this.#clearTimer('retry');
-					this.#clearTimer('hello');
+					this.#retryTimer.clear();
+					this.#helloTimer.clear();
 					// The channel, if any, lives on its own: a sender whose socket blipped is still sending.
 					if (!this.#link && this.#connection === 'connecting') this.#connection = 'idle';
 				} else if (frame.type === 'signal') {
@@ -456,20 +437,15 @@ export class ReceiveController {
 				this.#signalingLost();
 				this.#lastHealth = event.health;
 				if (this.#screen !== 'session') return;
-				// With a channel open, files keep coming whatever the cause; without one, being offline is the
-				// likelier cause, and the person can do something about it.
-				this.#notice =
-					event.health === 'offline' && !this.#link?.link.open
-						? { kind: 'offline' }
-						: { kind: 'server-unreachable' };
+				this.#notice = noticeForRetrying(event.health, this.#link?.link.open === true);
 				break;
 			case 'ended': {
-				if (this.#closing) return;
+				// The client has stopped for good.
+				this.#signaling = null;
 				const problem = hostProblemForEnd(event.end);
 				if (this.#link?.link.open) {
 					// A direct connection doesn't need the Room: the link ends when the channel does.
-					this.#signaling = null;
-					this.#clearTimer('lost');
+					this.#lostTimer.clear();
 					this.#roomLost = problem;
 					if (problem.kind !== 'expired') this.#notice = { kind: 'server-unreachable' };
 					break;
@@ -486,37 +462,41 @@ export class ReceiveController {
 	 * channel is still open, in which case it ends with that channel.
 	 */
 	#signalingLost(): void {
-		if (this.#lostTimer !== null || this.#roomLost || this.#screen !== 'session') return;
-		this.#lostTimer = setTimeout(() => {
-			this.#lostTimer = null;
+		if (this.#lostTimer.pending || this.#roomLost || this.#screen !== 'session') return;
+		this.#lostTimer.set(ROOM_HOST_GRACE_MS, () => {
 			const health = this.#lastHealth;
 			this.#roomLost = hostProblemForEnd({
 				kind: 'unavailable',
 				health: health === 'ok' ? 'failed' : health
 			});
 			if (!this.#link?.link.open) this.#finish(this.#roomLost, 0);
-		}, ROOM_HOST_GRACE_MS);
+		});
+	}
+
+	/**
+	 * A sender is in the room. The same page back on a new socket (`returning`) keeps a channel that is still
+	 * open, its signals now going to and coming from the new peer id. Anyone else gets a handshake.
+	 */
+	#senderArrived(peer: string, returning: boolean): void {
+		this.#peer = peer;
+		const current = this.#link;
+		if (returning && current?.link.open) current.peer = peer;
+		this.#requestHandshake();
 	}
 
 	/**
 	 * Starts a handshake with the sender in the room, if the budget allows; otherwise once it does, with
 	 * whoever is in the room then. However often senders join and leave meanwhile, one handshake is held
-	 * back at most, and none for a sender that left.
+	 * back at most, and none for a sender that left or that has a live channel already.
 	 */
 	#requestHandshake(): void {
 		const peer = this.#peer;
 		// Without the Room there is no one to say hello to; `claimed` asks again once it's back.
-		if (!peer || this.#closing || this.#heldTimer !== null || !this.#signaling?.ready) return;
+		if (!peer || this.#heldTimer.pending || !this.#signaling?.ready) return;
+		if (this.#link?.peer === peer && this.#link.link.open) return;
 		const wait = this.#handshakeWait();
 		if (wait > 0) {
-			this.#heldTimer = setTimeout(() => {
-				this.#heldTimer = null;
-				// Someone else may have started one meanwhile, or the sender may have a channel already.
-				const peerNow = this.#peer;
-				if (peerNow && !(this.#link?.peer === peerNow && this.#link.link.open)) {
-					this.#requestHandshake();
-				}
-			}, wait);
+			this.#heldTimer.set(wait, () => this.#requestHandshake());
 			return;
 		}
 		this.#tokens -= 1;
@@ -540,18 +520,17 @@ export class ReceiveController {
 	#startHandshake(peer: string): void {
 		const handshake = this.#handshake;
 		const signaling = this.#signaling;
-		if (!handshake || !signaling || this.#closing) return;
-		this.#clearTimer('retry');
-		this.#clearTimer('hello');
+		if (!handshake || !signaling) return;
+		this.#retryTimer.clear();
+		this.#helloTimer.clear();
 		this.#retireLink();
 		signaling.send({ type: 'signal', to: peer, data: handshake.hello() });
 		this.#connection = this.#recovery ? 'reconnecting' : 'connecting';
 		if (this.#recovery) {
 			// No answer while reconnecting: try again, the sender may have missed it.
-			this.#helloTimer = setTimeout(() => {
-				this.#helloTimer = null;
+			this.#helloTimer.set(CONNECT_TIMEOUT_MS, () => {
 				if (!this.#link && this.#peer === peer && this.#recovery) this.#scheduleRetry();
-			}, CONNECT_TIMEOUT_MS);
+			});
 		}
 	}
 
@@ -590,13 +569,13 @@ export class ReceiveController {
 			}
 			return;
 		}
-		if (generation !== this.#generation || this.#peer !== peer || this.#closing) return;
+		if (generation !== this.#generation || this.#peer !== peer) return;
 		this.#signaling?.send({ type: 'signal', to: peer, data: result.accept });
 		this.#createPeerLink(peer, result.session);
 	}
 
 	#createPeerLink(peer: string, session: EstablishedSession): void {
-		this.#clearTimer('hello');
+		this.#helloTimer.clear();
 		this.#retireLink();
 		const entry: LinkEntry = {
 			peer,
@@ -639,7 +618,7 @@ export class ReceiveController {
 		if (ended?.link !== link) return;
 		this.#link = null;
 		this.#receiver?.detach();
-		if (this.#screen !== 'session' || this.#closing) return;
+		if (this.#screen !== 'session') return;
 		if (reason === 'too-small') return this.#finish({ kind: 'unsupported', what: 'webrtc' }, 0);
 		// The Room was lost while this channel kept the link going. With the channel gone, so is the link.
 		if (this.#roomLost) return this.#finish(this.#roomLost, 0);
@@ -665,20 +644,19 @@ export class ReceiveController {
 
 	#beginRecovery(): void {
 		if (this.#recovery) return;
-		this.#recovery = { since: Date.now(), attempt: 0 };
-		this.#deadline = setTimeout(() => this.#giveUp(), RECOVERY_LIMIT_MS);
+		this.#recovery = { attempt: 0 };
+		this.#deadline.set(RECOVERY_LIMIT_MS, () => this.#giveUp());
 	}
 
 	#endRecovery(): void {
 		this.#recovery = null;
-		this.#clearTimer('deadline');
-		this.#clearTimer('retry');
-		this.#clearTimer('hello');
+		this.#deadline.clear();
+		this.#retryTimer.clear();
+		this.#helloTimer.clear();
 	}
 
 	/** Reconnecting took too long. The link stays open, so the sender can try again. */
 	#giveUp(): void {
-		this.#deadline = null;
 		if (!this.#recovery || this.#screen !== 'session') return;
 		this.#endRecovery();
 		this.#retireLink();
@@ -690,14 +668,12 @@ export class ReceiveController {
 	#scheduleRetry(): void {
 		const recovery = this.#recovery;
 		if (!recovery || !this.#peer) return;
-		this.#clearTimer('retry');
 		// The first try is at once: the sender is likely waiting for exactly this hello.
 		const delay = recovery.attempt === 0 ? 0 : backoffDelay(recovery.attempt - 1, LINK_BACKOFF);
 		recovery.attempt++;
-		this.#retryTimer = setTimeout(() => {
-			this.#retryTimer = null;
+		this.#retryTimer.set(delay, () => {
 			if (this.#peer && !this.#link?.link.open) this.#requestHandshake();
-		}, delay);
+		});
 	}
 
 	#retireLink(): void {
@@ -717,6 +693,7 @@ export class ReceiveController {
 				if (this.#hasBatch) this.#earlier.push(...this.#lastRows.map(frozen));
 				this.#hasBatch = true;
 				this.#seq++;
+				this.#names = storedNames(event.files);
 				this.#lastRows = [];
 				this.#speed.reset();
 				if (
@@ -767,10 +744,7 @@ export class ReceiveController {
 	/** The link has ended: stop everything, keep the files, show why. */
 	#finish(reason: Problem, linkDelayMs: number): void {
 		this.#teardown(linkDelayMs);
-		this.#creating = false;
-		this.#screen = 'ended';
-		this.#ended = reason;
-		this.#render();
+		this.#end(reason);
 	}
 
 	#end(reason: Problem): void {
@@ -783,13 +757,13 @@ export class ReceiveController {
 	#teardown(linkDelayMs: number): void {
 		this.#generation++;
 		this.#endRecovery();
-		this.#clearTimer('held');
-		this.#clearTimer('lost');
+		this.#heldTimer.clear();
+		this.#lostTimer.clear();
 		const receiver = this.#receiver;
 		if (receiver && isReceiving(this.#batch())) receiver.cancel();
 		const signaling = this.#signaling;
 		this.#signaling = null;
-		if (signaling && !signaling.done) {
+		if (signaling) {
 			// Ends the room for everyone, so the sender hears it at once.
 			signaling.send({ type: 'close' });
 			signaling.close();
@@ -809,11 +783,11 @@ export class ReceiveController {
 	#batch(): HostBatch | null {
 		const receiver = this.#receiver;
 		if (!receiver || !this.#hasBatch) return null;
-		return { seq: this.#seq, snapshot: receiver.snapshot() };
+		return { seq: this.#seq, snapshot: receiver.snapshot(), names: this.#names };
 	}
 
 	#storageKind(): StorageKind {
-		return this.#sink?.kind ?? (this.#storage === 'browser' ? 'browser' : 'folder');
+		return this.#sink?.kind ?? this.#storage;
 	}
 
 	#rows(): FileRow[] {
@@ -840,9 +814,10 @@ export class ReceiveController {
 	#render(): void {
 		const state = this.#sessionState();
 		if (state.batch) this.#lastRows = hostBatchRows(state.batch, state.storage, this.#saved);
+		const isUnsaved = (row: FileRow) => row.state === 'done' && !this.#saved.has(row.id);
 		const unsaved =
 			this.#sink instanceof BrowserSink &&
-			this.#rows().some((row) => row.state === 'done' && !this.#saved.has(row.id));
+			(this.#earlier.some(isUnsaved) || this.#lastRows.some(isUnsaved));
 		this.#deps.guard.setOpen(this.#screen === 'session' || unsaved);
 		const phase = hostPhase(state);
 		this.#deps.guard.setBusy(
@@ -857,7 +832,7 @@ export class ReceiveController {
 				});
 				return;
 			case 'session':
-				this.#ui.update(hostSessionView(state));
+				this.#ui.update(hostSessionView(state, state.batch ? this.#lastRows : []));
 				return;
 			case 'ended':
 				this.#ui.update({
@@ -870,23 +845,6 @@ export class ReceiveController {
 				});
 				return;
 		}
-	}
-
-	#clearTimer(which: 'retry' | 'hello' | 'deadline' | 'held' | 'lost'): void {
-		const timers = {
-			retry: this.#retryTimer,
-			hello: this.#helloTimer,
-			deadline: this.#deadline,
-			held: this.#heldTimer,
-			lost: this.#lostTimer
-		};
-		const timer = timers[which];
-		if (timer !== null) clearTimeout(timer);
-		if (which === 'retry') this.#retryTimer = null;
-		else if (which === 'hello') this.#helloTimer = null;
-		else if (which === 'deadline') this.#deadline = null;
-		else if (which === 'held') this.#heldTimer = null;
-		else this.#lostTimer = null;
 	}
 }
 

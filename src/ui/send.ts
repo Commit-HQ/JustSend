@@ -1,15 +1,15 @@
 // The send page (/to#…), drawn from a SendView. Senders are often on a phone and not technical, so this
 // page keeps to one big obvious action per screen.
 
-import { announce, initAnnouncer } from './announce';
+import { announce, initAnnouncer, speaker } from './announce';
 import { createBeam, type BeamState } from './beam';
 import { createConfirm } from './confirm';
-import { h, ref, setHidden, setText } from './dom';
+import { button, h, ref, setAttr, setData, setHidden, setText } from './dom';
 import { FilesPanel } from './files-panel';
-import { percent } from './format';
+import { percent, plural } from './format';
 import { hydrateIcons } from './icons';
-import { isConnectionProblem, notAddedHint, problemMessage, sendStatus } from './messages';
-import { batched, setTitle, showScreen } from './screens';
+import { notAddedHint, problemMessage, sendStatus } from './messages';
+import { batched, problemPanel, setTitle, showScreen } from './screens';
 import type { Mounted, SendActions, SendPhase, SendView } from './view';
 
 const BEAM: Record<SendPhase, BeamState> = {
@@ -143,51 +143,26 @@ export function mountSend(actions: SendActions): Mounted<SendView> {
 	const noticeBody = ref(root, 'noticeBody');
 
 	// Problem.
-	const problemBeam = createBeam('Recipient', 'out');
-	const problemBeamSlot = ref(root, 'problemBeam');
-	problemBeamSlot.append(problemBeam.element);
-	problemBeam.set('broken');
-	const problemIcon = ref(root, 'problemIcon');
-	const problemTitle = ref(root, 'problemTitle');
-	const problemBody = ref(root, 'problemBody');
-	const problemDetail = ref(root, 'problemDetail');
-	const retry = h('button', {
-		class: 'btn btn-primary',
-		text: 'Try again',
-		attrs: { type: 'button' }
+	const showProblem = problemPanel(root, 'problem', 'send', {
+		peer: 'Recipient',
+		direction: 'out'
 	});
-	retry.addEventListener('click', () => actions.retry());
-	const startOver = h('button', {
-		class: 'btn btn-secondary',
-		text: 'Choose files again',
-		attrs: { type: 'button' }
-	});
-	startOver.addEventListener('click', () => actions.sendMore());
+	const retry = button('btn btn-primary', 'Try again', () => actions.retry());
+	const startOver = button('btn btn-secondary', 'Choose files again', () => actions.sendMore());
 	ref(root, 'problemActions').append(retry, startOver);
 	const problemFiles = new FilesPanel();
 	ref(root, 'problemFiles').append(problemFiles.element);
 
-	let spoken = '';
-	const say = (key: string, message: string) => {
-		if (key === spoken) return;
-		spoken = key;
-		if (message) announce(message);
-	};
-	// Notices are tracked apart: sharing the key above, the status and the notice would take turns being
-	// "new" and both be spoken again at every redraw.
-	let noticeSpoken = '';
-	const sayNotice = (key: string, message: string) => {
-		if (key === noticeSpoken) return;
-		noticeSpoken = key;
-		if (message) announce(message);
-	};
+	// Only changes are spoken, the status and notices each on their own.
+	const say = speaker();
+	const sayNotice = speaker();
 	let initial = true;
 
 	function renderPick(view: Extract<SendView, { screen: 'pick' }>) {
 		limitReached = view.limitReached;
 		const count = view.files.length;
-		dropzone.dataset.compact = String(count > 0);
-		choose.setAttribute('aria-disabled', String(view.limitReached));
+		setData(dropzone, 'compact', String(count > 0));
+		setAttr(choose, 'aria-disabled', String(view.limitReached));
 		setText(
 			chooseLabel,
 			view.limitReached
@@ -199,7 +174,7 @@ export function mountSend(actions: SendActions): Mounted<SendView> {
 		pickFiles.render({ files: view.files, mode: 'pick', stats: null });
 		setHidden(pickFiles.element, count === 0);
 		setHidden(sendBar, count === 0);
-		setText(sendLabel, count === 1 ? 'Send 1 file' : `Send ${count} files`);
+		setText(sendLabel, `Send ${plural(count, 'file', 'files')}`);
 		// Only when this pick went over: the hint about folders, from the drop, stays otherwise.
 		if (view.notAdded) showHint(notAddedHint(view.notAdded.count, view.notAdded.max));
 		setTitle(['Send files']);
@@ -241,14 +216,7 @@ export function mountSend(actions: SendActions): Mounted<SendView> {
 	}
 
 	function renderProblem(view: Extract<SendView, { screen: 'problem' }>) {
-		const message = problemMessage(view.problem, 'send');
-		const connection = isConnectionProblem(view.problem);
-		setHidden(problemBeamSlot, !connection);
-		setHidden(problemIcon, connection);
-		setText(problemTitle, message.title);
-		setText(problemBody, message.body);
-		setHidden(problemDetail, !message.detail);
-		setText(problemDetail, message.detail ?? '');
+		const message = showProblem(view.problem);
 		setHidden(retry, !view.canRetry);
 		// Starting over makes sense once files were chosen and the link itself still works.
 		const linkWorks = !['link-invalid', 'link-ended', 'expired', 'unsupported'].includes(

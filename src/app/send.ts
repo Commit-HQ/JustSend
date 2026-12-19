@@ -17,7 +17,6 @@ import {
 	SenderHandshake,
 	SenderSession,
 	type EstablishedSession,
-	type LinkParts,
 	type SessionEvent
 } from '../core';
 import {
@@ -34,6 +33,7 @@ import { browserPageDeps, type Link, type PageDeps, type Signaling } from './dep
 import {
 	CONNECTION_LOST,
 	isConnectionNotice,
+	noticeForRetrying,
 	noticeForView,
 	problemForFailure,
 	senderCanRetry,
@@ -58,7 +58,8 @@ import {
 	RECOVERY_LIMIT_MS,
 	REJOIN_GRACE_MS,
 	ROOM_UNREACHABLE_LIMIT_MS,
-	TICK_MS
+	TICK_MS,
+	Timeout
 } from './timing';
 
 interface PickedFile extends Picked {
@@ -86,8 +87,6 @@ export class SendController {
 
 	#screen: 'pick' | 'transfer' | 'problem' = 'pick';
 	#problem: Problem = { kind: 'failed' };
-	#canRetry = false;
-	#link: LinkParts | null = null;
 	#roomId: Promise<string> | null = null;
 	#handshake: SenderHandshake | null = null;
 
@@ -113,7 +112,7 @@ export class SendController {
 	 */
 	#roomGone: Problem | null = null;
 	/** The host's answer is overdue (ANSWER_TIMEOUT_MS), and how often that led to a rejoin. */
-	#answerTimer: ReturnType<typeof setTimeout> | null = null;
+	readonly #answerTimer = new Timeout();
 	#answerRejoins = 0;
 	/**
 	 * The socket to the Room dropped after this page was in it, and isn't back yet; what /api/health said
@@ -121,16 +120,16 @@ export class SendController {
 	 */
 	#roomDown = false;
 	#lastHealth: Health = 'ok';
-	#unreachableTimer: ReturnType<typeof setTimeout> | null = null;
+	readonly #unreachableTimer = new Timeout();
 	/** Lets go of the room a while after "can't connect", which stays in it (CANT_CONNECT_STAY_MS). */
-	#stayTimer: ReturnType<typeof setTimeout> | null = null;
+	readonly #stayTimer = new Timeout();
 	/** This send has had a working connection; failures after it are drops, not "can't connect". */
 	#everConnected = false;
 	#reported = new Set<'ice-ok' | 'ice-failed'>();
 	#recovery: { attempt: number } | null = null;
-	#rejoinTimer: ReturnType<typeof setTimeout> | null = null;
-	#attemptTimer: ReturnType<typeof setTimeout> | null = null;
-	#deadline: ReturnType<typeof setTimeout> | null = null;
+	readonly #rejoinTimer = new Timeout();
+	readonly #attemptTimer = new Timeout();
+	readonly #deadline = new Timeout();
 	#speed = new SpeedMeter();
 	#ticker: ReturnType<typeof setInterval> | null = null;
 
@@ -154,7 +153,6 @@ export class SendController {
 		if (typeof RTCPeerConnection !== 'function') {
 			return this.#showProblem({ kind: 'unsupported', what: 'webrtc' });
 		}
-		this.#link = parsed.link;
 		this.#handshake = new SenderHandshake(parsed.link);
 		// Derived locally; nothing is sent until Send.
 		this.#roomId = roomIdFor(parsed.link);
@@ -184,7 +182,7 @@ export class SendController {
 	// --- Sending ---
 
 	#send(): void {
-		if (this.#screen !== 'pick' || this.#picked.length === 0 || !this.#link) return;
+		if (this.#screen !== 'pick' || this.#picked.length === 0 || !this.#handshake) return;
 		const batch = this.#picked;
 		if (!this.#session || this.#sessionFailed || isSending(this.#session.snapshot())) {
 			// A new session can't use the old one's connection: its keys were attached once already.
@@ -224,7 +222,7 @@ export class SendController {
 	#connect(): void {
 		if (this.#peerLink) return;
 		const signaling = this.#signaling;
-		if (signaling && !signaling.done) {
+		if (signaling) {
 			// In the room with no connection: rejoining makes the host start a fresh handshake.
 			if (signaling.ready) signaling.rejoin();
 			return;
@@ -234,9 +232,7 @@ export class SendController {
 
 	async #join(): Promise<void> {
 		const roomId = await this.#roomId;
-		if (!roomId || this.#screen !== 'transfer' || (this.#signaling && !this.#signaling.done)) {
-			return;
-		}
+		if (!roomId || this.#screen !== 'transfer' || this.#signaling) return;
 		this.#hostPresent = true;
 		// A new seat in the room: whatever ended the last one is behind us.
 		this.#roomGone = null;
@@ -280,12 +276,7 @@ export class SendController {
 			case 'retrying':
 				this.#roomDown = true;
 				this.#lastHealth = event.health;
-				// A direct connection that is open carries on without the Room; without one, being offline is
-				// the likelier cause, and the person can do something about it.
-				this.#notice =
-					event.health === 'offline' && !this.#peerLink?.open
-						? { kind: 'offline' }
-						: { kind: 'server-unreachable' };
+				this.#notice = noticeForRetrying(event.health, this.#peerLink?.open === true);
 				break;
 			case 'ended':
 				return this.#signalingEnded(event.end);
@@ -297,9 +288,9 @@ export class SendController {
 
 	#signalingEnded(end: SignalingEnd): void {
 		this.#signaling = null;
-		this.#clearTimer('answer');
-		this.#clearTimer('stay');
-		if (this.#screen !== 'transfer') return;
+		this.#answerTimer.clear();
+		// The seat kept after "can't connect" ended early: the page is out of the room, as when it lets go.
+		if (this.#screen !== 'transfer') return this.#leaveRoom();
 		const snapshot = this.#session?.snapshot() ?? null;
 		// After "Delivered", a room that ends isn't a problem yet: the next Send finds out.
 		if (snapshot?.phase === 'done') return this.#render();
@@ -336,14 +327,16 @@ export class SendController {
 	async #onHello(data: string): Promise<void> {
 		const handshake = this.#handshake;
 		if (!handshake || this.#screen === 'problem' || !this.#session) return;
-		this.#clearTimer('rejoin');
-		this.#clearTimer('attempt');
+		this.#rejoinTimer.clear();
+		this.#attemptTimer.clear();
 		// A new hello wins over a handshake still under way, and over a connection that never opened. An
 		// open one stays until the new handshake's accept proves the hello was the host's own and fresh: a
 		// replayed hello passes the pin check, and must not be able to interrupt a transfer.
 		if (!this.#peerLink?.open) {
 			this.#retireLink();
-			this.#connection = this.#recovery ? 'reconnecting' : 'connecting';
+			// Still reconnecting if the connection given up was itself replacing one that was open.
+			if (this.#recovery) this.#connection = 'reconnecting';
+			else if (this.#connection !== 'reconnecting') this.#connection = 'connecting';
 			this.#render();
 		}
 		let init: string;
@@ -380,7 +373,7 @@ export class SendController {
 	#createLink(established: EstablishedSession): void {
 		// The accept proved the handshake: now the old connection, if any, gives way.
 		this.#retireLink();
-		this.#clearTimer('answer');
+		this.#answerTimer.clear();
 		this.#answerRejoins = 0;
 		// Replacing a connection that was open pauses the files as a drop does.
 		this.#connection =
@@ -395,7 +388,7 @@ export class SendController {
 			connectTimeoutMs: CONNECT_TIMEOUT_MS,
 			disconnectedGraceMs: DISCONNECTED_GRACE_MS,
 			onOpen: (transport) => this.#linkOpened(link, transport, established),
-			onEnd: (reason, wasOpen) => this.#linkEnded(link, reason, wasOpen)
+			onEnd: (reason) => this.#linkEnded(link, reason)
 		});
 		this.#peerLink = link;
 		this.#render();
@@ -426,14 +419,14 @@ export class SendController {
 		this.#render();
 	}
 
-	#linkEnded(link: Link, reason: LinkEnd, _wasOpen: boolean): void {
+	#linkEnded(link: Link, reason: LinkEnd): void {
 		if (this.#peerLink !== link) return;
 		this.#peerLink = null;
 		this.#session?.detach();
 		if (this.#screen === 'problem' || this.#sessionFailed) return;
 		if (reason === 'too-small') return this.#showProblem({ kind: 'unsupported', what: 'webrtc' });
 		// The Room had already ended for this page: with the connection gone too, there is no way back.
-		if (this.#roomGone && isSending(this.#session?.snapshot() ?? null)) {
+		if (this.#roomGone && this.#sending()) {
 			return this.#showProblem(this.#roomGone);
 		}
 		if (!this.#everConnected && this.#screen === 'transfer') {
@@ -443,7 +436,7 @@ export class SendController {
 			this.#report('ice-failed');
 			return this.#showProblem({ kind: 'cant-connect' }, { stay: true });
 		}
-		if (this.#recovery || isSending(this.#session?.snapshot() ?? null)) {
+		if (this.#recovery || this.#sending()) {
 			this.#beginRecovery();
 			this.#connection = 'reconnecting';
 			// First give the host a moment to send its fresh hello; it usually notices too.
@@ -467,21 +460,20 @@ export class SendController {
 	#beginRecovery(): void {
 		if (this.#recovery) return;
 		this.#recovery = { attempt: 0 };
-		this.#deadline = setTimeout(() => {
-			this.#deadline = null;
+		this.#deadline.set(RECOVERY_LIMIT_MS, () => {
 			if (!this.#recovery) return;
 			// Without the Room no reconnection could be set up: that is the more useful thing to say.
 			this.#showProblem(
 				this.#roomDown ? this.#unreachable() : { kind: 'failed', detail: CONNECTION_LOST }
 			);
-		}, RECOVERY_LIMIT_MS);
+		});
 	}
 
 	#endRecovery(): void {
 		this.#recovery = null;
-		this.#clearTimer('rejoin');
-		this.#clearTimer('attempt');
-		this.#clearTimer('deadline');
+		this.#rejoinTimer.clear();
+		this.#attemptTimer.clear();
+		this.#deadline.clear();
 	}
 
 	#nextBackoff(): number {
@@ -490,21 +482,18 @@ export class SendController {
 	}
 
 	#scheduleRejoin(delay: number): void {
-		this.#clearTimer('rejoin');
-		this.#clearTimer('attempt');
-		this.#rejoinTimer = setTimeout(() => {
-			this.#rejoinTimer = null;
+		this.#attemptTimer.clear();
+		this.#rejoinTimer.set(delay, () => {
 			if (!this.#recovery || this.#peerLink) return;
 			this.#recovery.attempt++;
 			const signaling = this.#signaling;
-			if (signaling && !signaling.done) signaling.rejoin();
+			if (signaling) signaling.rejoin();
 			else void this.#join();
 			// No hello at all within the time allowed: rejoin again, later.
-			this.#attemptTimer = setTimeout(() => {
-				this.#attemptTimer = null;
+			this.#attemptTimer.set(CONNECT_TIMEOUT_MS, () => {
 				if (this.#recovery && !this.#peerLink) this.#scheduleRejoin(this.#nextBackoff());
-			}, CONNECT_TIMEOUT_MS);
-		}, delay);
+			});
+		});
 	}
 
 	#retireLink(): void {
@@ -529,13 +518,10 @@ export class SendController {
 			!this.#recovery &&
 			this.#hostPresent &&
 			this.#signaling?.ready === true &&
-			isSending(this.#session?.snapshot() ?? null);
-		if (!waiting) return this.#clearTimer('answer');
-		if (this.#answerTimer !== null) return;
-		this.#answerTimer = setTimeout(() => {
-			this.#answerTimer = null;
-			this.#noAnswer();
-		}, ANSWER_TIMEOUT_MS);
+			this.#sending();
+		if (!waiting) return this.#answerTimer.clear();
+		if (!this.#answerTimer.pending)
+			this.#answerTimer.set(ANSWER_TIMEOUT_MS, () => this.#noAnswer());
 	}
 
 	// --- Waiting for the Room ---
@@ -552,15 +538,13 @@ export class SendController {
 			this.#roomDown &&
 			!this.#peerLink?.open &&
 			this.#signaling !== null &&
-			!this.#signaling.done &&
-			isSending(this.#session?.snapshot() ?? null);
-		if (!stuck) return this.#clearTimer('unreachable');
+			this.#sending();
+		if (!stuck) return this.#unreachableTimer.clear();
 		if (this.#lastHealth === 'busy') return this.#showProblem(this.#unreachable());
-		if (this.#unreachableTimer !== null) return;
-		this.#unreachableTimer = setTimeout(() => {
-			this.#unreachableTimer = null;
-			this.#showProblem(this.#unreachable());
-		}, ROOM_UNREACHABLE_LIMIT_MS);
+		if (this.#unreachableTimer.pending) return;
+		this.#unreachableTimer.set(ROOM_UNREACHABLE_LIMIT_MS, () =>
+			this.#showProblem(this.#unreachable())
+		);
 	}
 
 	/** Why the Room can't be reached, by what /api/health said last. */
@@ -578,7 +562,7 @@ export class SendController {
 	/** The host's page is in the room but silent. Rejoining makes it start over, once; then say so. */
 	#noAnswer(): void {
 		const signaling = this.#signaling;
-		if (this.#answerRejoins < 1 && signaling && !signaling.done) {
+		if (this.#answerRejoins < 1 && signaling) {
 			this.#answerRejoins++;
 			signaling.rejoin();
 			return this.#syncAnswerTimer();
@@ -649,8 +633,8 @@ export class SendController {
 	}
 
 	#retry(): void {
-		if (this.#screen !== 'problem' || !this.#canRetry) return;
-		this.#clearTimer('stay');
+		if (this.#screen !== 'problem' || !senderCanRetry(this.#problem)) return;
+		this.#stayTimer.clear();
 		const session = this.#session;
 		this.#everConnected = false;
 		this.#answerRejoins = 0;
@@ -695,22 +679,19 @@ export class SendController {
 	 */
 	#showProblem(problem: Problem, { stay = false }: { stay?: boolean } = {}): void {
 		this.#problem = problem;
-		this.#canRetry = senderCanRetry(problem);
 		this.#screen = 'problem';
 		this.#endRecovery();
-		this.#clearTimer('answer');
-		this.#clearTimer('unreachable');
+		this.#answerTimer.clear();
+		this.#unreachableTimer.clear();
 		this.#retireLink();
 		this.#connection = 'idle';
 		this.#notice = null;
 		this.#roomGone = null;
-		if (stay && this.#signaling && !this.#signaling.done) {
+		if (stay && this.#signaling) {
 			// The socket's own state (down, health) is still tracked, for Try again.
-			this.#clearTimer('stay');
-			this.#stayTimer = setTimeout(() => {
-				this.#stayTimer = null;
+			this.#stayTimer.set(CANT_CONNECT_STAY_MS, () => {
 				if (this.#screen === 'problem') this.#leaveRoom();
-			}, CANT_CONNECT_STAY_MS);
+			});
 		} else {
 			this.#leaveRoom();
 		}
@@ -719,15 +700,24 @@ export class SendController {
 
 	/** Lets go of the room, if the page is still in it. */
 	#leaveRoom(): void {
-		this.#clearTimer('stay');
+		this.#stayTimer.clear();
 		const signaling = this.#signaling;
 		this.#signaling = null;
 		signaling?.close();
 		this.#roomDown = false;
 	}
 
+	/**
+	 * Whether the page has given up on this send. A method rather than an inline check: after an await,
+	 * TypeScript still narrows `#screen` as it was before it.
+	 */
 	#stopped(): boolean {
 		return this.#screen === 'problem';
+	}
+
+	/** A batch is under way: not all of its files are delivered, and it hasn't ended otherwise. */
+	#sending(): boolean {
+		return isSending(this.#session?.snapshot() ?? null);
 	}
 
 	// --- Drawing ---
@@ -757,27 +747,10 @@ export class SendController {
 				);
 				return;
 			case 'problem':
-				this.#ui.update(problemView(this.#problem, this.#canRetry, this.#batch, snapshot));
+				this.#ui.update(
+					problemView(this.#problem, senderCanRetry(this.#problem), this.#batch, snapshot)
+				);
 				return;
 		}
-	}
-
-	#clearTimer(which: 'rejoin' | 'attempt' | 'deadline' | 'answer' | 'unreachable' | 'stay'): void {
-		const timers = {
-			rejoin: this.#rejoinTimer,
-			attempt: this.#attemptTimer,
-			deadline: this.#deadline,
-			answer: this.#answerTimer,
-			unreachable: this.#unreachableTimer,
-			stay: this.#stayTimer
-		};
-		const timer = timers[which];
-		if (timer !== null) clearTimeout(timer);
-		if (which === 'rejoin') this.#rejoinTimer = null;
-		else if (which === 'attempt') this.#attemptTimer = null;
-		else if (which === 'deadline') this.#deadline = null;
-		else if (which === 'answer') this.#answerTimer = null;
-		else if (which === 'unreachable') this.#unreachableTimer = null;
-		else this.#stayTimer = null;
 	}
 }
