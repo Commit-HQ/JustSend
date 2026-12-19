@@ -1,24 +1,20 @@
 // The send page (/to#…): the person with the link picks files and sends them.
-//
-// Until the app is wired in, every action only says so in the console. The integration replaces the
-// `actions` below with the real ones and calls `ui.update(view)` whenever the state changes.
 import './styles/app.css';
+import { startSend } from './app/send';
 import { mountFooter, mountSend, type SendActions } from './ui';
 
 mountFooter();
 
-const notWired = (name: string) => () => {
-	console.info(`JustSend: ${name} isn't wired to the app yet.`);
-};
+const idle = () => undefined;
 
-// Mutable on purpose: the development mock swaps in its own handlers.
+// Mutable on purpose: the app, or the development mock, fills in the real handlers.
 const actions: SendActions = {
-	addFiles: notWired('addFiles'),
-	removeFile: notWired('removeFile'),
-	send: notWired('send'),
-	stop: notWired('stop'),
-	sendMore: notWired('sendMore'),
-	retry: notWired('retry')
+	addFiles: idle,
+	removeFile: idle,
+	send: idle,
+	stop: idle,
+	sendMore: idle,
+	retry: idle
 };
 
 const ui = mountSend(actions);
@@ -27,5 +23,5 @@ if (import.meta.env.DEV && new URLSearchParams(location.search).has('mock')) {
 	// Development only: Vite drops this branch, and the mock with it, from production builds.
 	void import('./ui/mock').then(({ mockSend }) => mockSend(ui, actions));
 } else {
-	ui.update({ screen: 'pick', files: [], totalBytes: 0, limitReached: false });
+	startSend(ui, actions);
 }
