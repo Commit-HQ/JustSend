@@ -1,0 +1,186 @@
+// Fakes for the page controllers' tests: a Room client and direct connections the test drives by hand, a
+// UI that records what it was asked to draw, and a way to wait for real crypto while timers are fake.
+// Not part of the app bundle.
+
+import type { Transport } from '../../core';
+import type {
+	ClaimedFrame,
+	JoinedFrame,
+	LinkEnd,
+	PeerLinkOptions,
+	SignalingEvent
+} from '../../net';
+import type { Link, PageDeps, RoomSeat, Signaling } from '../deps';
+
+/** A frame as the controller sent it to the Room. */
+export type SentFrame = Record<string, unknown> & { type: string };
+
+export class FakeSignaling implements Signaling {
+	ready = false;
+	done = false;
+	started = false;
+	rejoins = 0;
+	readonly sent: SentFrame[] = [];
+	/** What waitToSend answers: how long the Room's frame limit holds the next frames back. */
+	frameWait = 0;
+
+	constructor(
+		readonly seat: RoomSeat,
+		readonly listener: (event: SignalingEvent) => void
+	) {}
+
+	start(): void {
+		this.started = true;
+	}
+	send(frame: object): boolean {
+		if (!this.ready || this.done) return false;
+		this.sent.push(frame as SentFrame);
+		return true;
+	}
+	rejoin(): void {
+		this.rejoins++;
+		this.ready = false;
+	}
+	close(): void {
+		this.done = true;
+		this.ready = false;
+	}
+	waitToSend(): number {
+		return this.frameWait;
+	}
+
+	/** Delivers an event as the real client would, keeping `ready` and `done` in step. */
+	emit(event: SignalingEvent): void {
+		if (this.done) return;
+		if (event.type === 'ready') this.ready = true;
+		else if (event.type === 'down' || event.type === 'retrying') this.ready = false;
+		else if (event.type === 'ended') {
+			this.ready = false;
+			this.done = true;
+		}
+		this.listener(event);
+	}
+	joined(hostPresent = true): void {
+		const frame: JoinedFrame = { type: 'joined', peerId: 'senderAA', iceServers: [], hostPresent };
+		this.emit({ type: 'ready', frame, again: false });
+	}
+	claimed(peer: string | null = null): void {
+		const frame: ClaimedFrame = { type: 'claimed', iceServers: [], expiresAt: 9e15, peer };
+		this.emit({ type: 'ready', frame, again: false });
+	}
+	frame(frame: Extract<SignalingEvent, { type: 'frame' }>['frame']): void {
+		this.emit({ type: 'frame', frame });
+	}
+	/** The `data` of every `signal` the controller sent, optionally only those to `to`. */
+	signals(to?: string): string[] {
+		return this.sent
+			.filter((frame) => frame.type === 'signal' && (to === undefined || frame.to === to))
+			.map((frame) => frame.data as string);
+	}
+}
+
+export class FakeLink implements Link {
+	open = false;
+	closed = false;
+	readonly received: string[] = [];
+
+	constructor(readonly options: PeerLinkOptions) {}
+
+	receive(data: string): void {
+		this.received.push(data);
+	}
+	close(): void {
+		this.closed = true;
+		this.open = false;
+	}
+	closeWhenSent(): void {
+		this.close();
+	}
+
+	/** The data channel opens. */
+	opened(transport: Transport): void {
+		this.open = true;
+		this.options.onOpen(transport);
+	}
+	/** The connection ends by itself, as PeerLink reports it. */
+	ended(reason: LinkEnd): void {
+		const wasOpen = this.open;
+		this.open = false;
+		this.options.onEnd(reason, wasOpen);
+	}
+}
+
+export interface Fakes {
+	deps: PageDeps;
+	signalings: FakeSignaling[];
+	links: FakeLink[];
+	/** The newest of each. */
+	signaling(): FakeSignaling;
+	link(): FakeLink;
+}
+
+export function fakePageDeps(hash = '', origin = 'https://justsend.test'): Fakes {
+	const signalings: FakeSignaling[] = [];
+	const links: FakeLink[] = [];
+	return {
+		deps: {
+			guard: { setOpen: () => undefined, setBusy: () => undefined },
+			location: { hash, origin },
+			signaling: (seat, listener) => {
+				const signaling = new FakeSignaling(seat, listener);
+				signalings.push(signaling);
+				return signaling;
+			},
+			peerLink: (options) => {
+				const link = new FakeLink(options);
+				links.push(link);
+				return link;
+			}
+		},
+		signalings,
+		links,
+		signaling: () => signalings.at(-1)!,
+		link: () => links.at(-1)!
+	};
+}
+
+/** Records every view, and gives the last. */
+export class FakeUi<View> {
+	readonly views: View[] = [];
+	update(view: View): void {
+		this.views.push(view);
+	}
+	get last(): View {
+		return this.views.at(-1)!;
+	}
+}
+
+/** One turn of Node's event loop. setImmediate isn't faked (fakeTimers), and src's types don't know Node. */
+const nextTurn = (): Promise<void> =>
+	new Promise((resolve) =>
+		(globalThis as unknown as { setImmediate(run: () => void): void }).setImmediate(resolve)
+	);
+
+/**
+ * Waits, in real time, until `check` holds: the handshakes use real WebCrypto, which settles on its own
+ * schedule while the tests' timers are fake. setImmediate stays real (see fakeTimers).
+ */
+export async function until(check: () => boolean, what = 'the condition'): Promise<void> {
+	for (let i = 0; i < 2_000; i++) {
+		if (check()) return;
+		await nextTurn();
+	}
+	throw new Error(`timed out waiting for ${what}`);
+}
+
+/** Lets real promises (crypto, in-memory channels) run for a while, for checking that nothing happens. */
+export async function idle(rounds = 200): Promise<void> {
+	for (let i = 0; i < rounds; i++) await nextTurn();
+}
+
+/** Fake timers and clock that leave setImmediate real, for until(). */
+export const fakeTimers = {
+	toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] as (
+		'setTimeout' | 'clearTimeout' | 'setInterval' | 'clearInterval' | 'Date'
+	)[]
+};
