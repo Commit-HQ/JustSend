@@ -28,6 +28,12 @@
 	// The Free plan only offers SQLite-backed Durable Objects, so both classes are created as such. A class
 	// that's added later needs a new migration with a new tag; never edit this one.
 	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "Stats"] }],
+	// At most 20 host connections a minute from one address (docs/signaling.md#limits). The Workers rate
+	// limiting binding has no price of its own and keeps its counters in Cloudflare's memory, per location,
+	// so nothing about an address is ever stored. The key is a hash of the address, never the address.
+	"ratelimits": [
+		{ "name": "HOST_UPGRADES", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }
+	],
 	"vars": {
 		// The ICE servers the Room hands to both browsers, as a JSON array of RTCIceServer that the Worker
 		// parses. Production uses Cloudflare's free public STUN and no TURN (docs/decisions.md). Local dev

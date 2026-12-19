@@ -1,5 +1,396 @@
 import { DurableObject } from 'cloudflare:workers';
+import {
+	CLOSE,
+	LIMITS,
+	countFrame,
+	frameBytes,
+	graceEndsAt,
+	iceServers,
+	isRole,
+	newPeerId,
+	nextAlarm,
+	parseHostFrame,
+	parseSenderFrame,
+	sha256,
+	type ErrorCode,
+	type FrameCount,
+	type Role,
+	type RoomRow
+} from './protocol';
 
 // One Room per link: the matchmaker between the host's browser and one sender's (docs/signaling.md).
-// A stub until the signaling is built.
-export class Room extends DurableObject<Env> {}
+//
+// The Room can be evicted from memory at any moment while its sockets stay open (the Hibernation API), so
+// it keeps nothing in fields. Who is who lives in each socket's attachment, and the room itself in one
+// storage row; every event reads them afresh. Storage is written only when the room's state changes
+// (created, host away, host back, ended), never per message, because the Free plan allows 100,000 rows
+// written a day for the whole account.
+
+interface Attachment {
+	role: Role;
+	/**
+	 * `pending` until the socket's `claim` or `join` succeeds. `closed` once the Room has closed it, since
+	 * its close event can still arrive afterwards and must not be taken for the peer leaving.
+	 */
+	state: 'pending' | 'active' | 'closed';
+	connectedAt: number;
+	count: FrameCount;
+	/** A sender's peer id and the hash of its token, once joined. */
+	peer: string | null;
+	tokenHash: string | null;
+	/** Whether this sender connection has sent its one `report`. */
+	reported: boolean;
+}
+
+interface Socket {
+	ws: WebSocket;
+	att: Attachment;
+}
+
+const ROW = 'room';
+const OPEN = 1;
+
+function attachment(ws: WebSocket): Attachment | null {
+	return ws.deserializeAttachment() as Attachment | null;
+}
+
+function save(socket: Socket): void {
+	try {
+		socket.ws.serializeAttachment(socket.att);
+	} catch {
+		// The socket has closed meanwhile; there is nothing left to remember about it.
+	}
+}
+
+function send(ws: WebSocket, frame: object): void {
+	try {
+		ws.send(JSON.stringify(frame));
+	} catch {
+		// Closed between looking it up and sending; its close event tells the other side.
+	}
+}
+
+export class Room extends DurableObject<Env> {
+	constructor(ctx: DurableObjectState, env: Env) {
+		super(ctx, env);
+		// Answered by the runtime without waking the Room or counting as a frame.
+		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+	}
+
+	/** The WebSocket upgrade, which the Worker has already checked (docs/signaling.md#connecting). */
+	override async fetch(request: Request): Promise<Response> {
+		const role = new URL(request.url).searchParams.get('role');
+		if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket' || !isRole(role)) {
+			return Response.json({ error: 'bad-request' }, { status: 400 });
+		}
+		const now = Date.now();
+		this.closeLate(now);
+		const { 0: client, 1: server } = new WebSocketPair();
+		this.ctx.acceptWebSocket(server, [role]);
+		const att: Attachment = {
+			role,
+			state: 'pending',
+			connectedAt: now,
+			count: { windowStart: now, inWindow: 0, total: 0 },
+			peer: null,
+			tokenHash: null,
+			reported: false
+		};
+		server.serializeAttachment(att);
+		return new Response(null, { status: 101, webSocket: client });
+	}
+
+	override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+		const att = attachment(ws);
+		if (!att || att.state === 'closed') return;
+		const socket: Socket = { ws, att };
+		if (typeof message !== 'string') return this.close(socket, CLOSE.binary, 'binary frame');
+		if (frameBytes(message) > LIMITS.frameBytes)
+			return this.close(socket, CLOSE.tooLarge, 'frame too large');
+
+		const now = Date.now();
+		const count = countFrame(att.count, now);
+		if (!count) return this.fail(socket, 'rate-limited', 'too many frames');
+		att.count = count;
+		if (att.state === 'pending' && now - att.connectedAt > LIMITS.firstFrameMs) {
+			return this.fail(socket, 'bad-message', 'no first frame within 10 seconds');
+		}
+		save(socket);
+		this.closeLate(now);
+
+		try {
+			if (att.role === 'host') await this.onHostFrame(socket, message, now);
+			else await this.onSenderFrame(socket, message, now);
+		} catch {
+			// Storage refusing a write is what a used-up daily limit looks like from in here (a bug would look
+			// the same, but there are no logs to tell them apart, by design).
+			if (socket.att.state !== 'closed') this.fail(socket, 'capacity', 'try again later');
+		}
+	}
+
+	override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+		await this.onGone(ws);
+		// Completes the closing handshake, so the browser sees its socket closed rather than waiting.
+		try {
+			ws.close(code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000, 'closed');
+		} catch {
+			// The runtime already answered, or the connection is gone (1006 has no Close frame to answer).
+		}
+	}
+
+	override async webSocketError(ws: WebSocket): Promise<void> {
+		await this.onGone(ws);
+	}
+
+	/** The room's hard end, or the host's grace period while a sender waits (protocol.ts, nextAlarm). */
+	override async alarm(): Promise<void> {
+		const now = Date.now();
+		this.closeLate(now);
+		const row = this.ctx.storage.kv.get<RoomRow>(ROW);
+		if (!row) return;
+		if ((await this.endIfOver(row, now)) === null) return;
+		await this.syncAlarm(row);
+	}
+
+	// --- Host ---------------------------------------------------------------------------------------
+
+	private async onHostFrame(socket: Socket, message: string, now: number): Promise<void> {
+		const parsed = parseHostFrame(message, socket.att.state === 'active');
+		if (!parsed.ok) return this.fail(socket, 'bad-message', parsed.reason);
+		const frame = parsed.frame;
+		switch (frame.type) {
+			case 'claim':
+				return this.claim(socket, frame.token, now);
+			case 'signal': {
+				const sender = this.sender();
+				// Addressed to a sender that has just left or been replaced: dropped, not an error.
+				if (sender?.att.peer === frame.to) {
+					send(sender.ws, { type: 'signal', from: 'host', data: frame.data });
+				}
+				return;
+			}
+			case 'kick': {
+				const sender = this.sender();
+				if (sender?.att.peer === frame.peer) {
+					this.close(sender, CLOSE.kicked, 'kicked by the host');
+					send(socket.ws, { type: 'peer-left', peer: frame.peer });
+				}
+				return;
+			}
+			case 'close':
+				return this.end(CLOSE.hostClosed, null);
+		}
+	}
+
+	private async claim(socket: Socket, token: string, now: number): Promise<void> {
+		const hash = await sha256(token);
+		let row = await this.liveRow(now, socket.ws);
+		let reclaim = false;
+		if (!row) {
+			row = {
+				tokenHash: hash,
+				createdAt: now,
+				expiresAt: now + LIMITS.roomLifetimeMs,
+				hostAwaySince: null
+			};
+			this.ctx.storage.kv.put(ROW, row);
+		} else if (row.tokenHash !== hash) {
+			return this.fail(socket, 'room-taken', 'the room belongs to another host');
+		} else {
+			reclaim = true;
+			const older = this.active('host').filter((other) => other.ws !== socket.ws);
+			for (const other of older)
+				this.close(other, CLOSE.replaced, 'replaced by a newer connection');
+			if (row.hostAwaySince !== null) {
+				row = { ...row, hostAwaySince: null };
+				this.ctx.storage.kv.put(ROW, row);
+			}
+		}
+		socket.att.state = 'active';
+		save(socket);
+		const sender = this.sender();
+		send(socket.ws, {
+			type: 'claimed',
+			iceServers: iceServers(this.env.ICE_SERVERS),
+			expiresAt: row.expiresAt,
+			peer: sender?.att.peer ?? null
+		});
+		// Sent on every reclaim, even if the sender never saw host-left: either way the host has a new
+		// connection and the WebRTC negotiation starts over.
+		if (reclaim && sender) send(sender.ws, { type: 'host-back' });
+		await this.syncAlarm(row);
+	}
+
+	// --- Sender -------------------------------------------------------------------------------------
+
+	private async onSenderFrame(socket: Socket, message: string, now: number): Promise<void> {
+		const parsed = parseSenderFrame(message, socket.att.state === 'active');
+		if (!parsed.ok) return this.fail(socket, 'bad-message', parsed.reason);
+		const frame = parsed.frame;
+		switch (frame.type) {
+			case 'join':
+				return this.join(socket, frame.token, now);
+			case 'signal': {
+				// While the host is away there is no one to forward to; the sender restarts on host-back.
+				const host = this.host();
+				if (host) send(host.ws, { type: 'signal', from: socket.att.peer, data: frame.data });
+				return;
+			}
+			case 'report': {
+				// Once per connection; a repeat is ignored rather than fatal, since it costs the transfer nothing.
+				if (socket.att.reported) return;
+				socket.att.reported = true;
+				save(socket);
+				try {
+					await this.env.STATS.getByName('global').record(frame.event);
+				} catch {
+					// The counters are best effort: a full day's quota mustn't cost the sender its connection.
+				}
+				return;
+			}
+		}
+	}
+
+	private async join(socket: Socket, token: string, now: number): Promise<void> {
+		const hash = await sha256(token);
+		const row = await this.liveRow(now, socket.ws);
+		if (!row) return this.fail(socket, 'no-host', 'no such room, or it has ended');
+		const host = this.host();
+		const current = this.sender();
+		if (current && current.ws !== socket.ws) {
+			if (current.att.tokenHash !== hash)
+				return this.fail(socket, 'busy', 'another sender is in the room');
+			// The same sender on a new connection (its network changed): the new socket takes the seat.
+			this.close(current, CLOSE.replaced, 'replaced by a newer connection');
+			if (host) send(host.ws, { type: 'peer-left', peer: current.att.peer });
+		}
+		const peer = newPeerId();
+		socket.att = { ...socket.att, state: 'active', peer, tokenHash: hash };
+		save(socket);
+		send(socket.ws, {
+			type: 'joined',
+			peerId: peer,
+			iceServers: iceServers(this.env.ICE_SERVERS),
+			hostPresent: host !== undefined
+		});
+		if (host) send(host.ws, { type: 'peer-joined', peer });
+		await this.syncAlarm(row);
+	}
+
+	// --- Comings and goings -------------------------------------------------------------------------
+
+	private async onGone(ws: WebSocket): Promise<void> {
+		const att = attachment(ws);
+		if (!att || att.state !== 'active') return;
+		save({ ws, att: { ...att, state: 'closed' } });
+		if (att.role === 'sender') {
+			const host = this.host(ws);
+			if (host) send(host.ws, { type: 'peer-left', peer: att.peer });
+			// The alarm stays as it is: see nextAlarm.
+			return;
+		}
+		// A host socket that was already replaced closes without the host having left.
+		if (this.host(ws)) return;
+		const row = this.ctx.storage.kv.get<RoomRow>(ROW);
+		if (!row) return;
+		const away: RoomRow = { ...row, hostAwaySince: row.hostAwaySince ?? Date.now() };
+		this.ctx.storage.kv.put(ROW, away);
+		const sender = this.sender(ws);
+		if (sender) send(sender.ws, { type: 'host-left' });
+		await this.syncAlarm(away, ws);
+	}
+
+	/**
+	 * The room's row, or null if there is no room. A room past its end or its host's grace period is ended
+	 * here, at the next event, if the alarm hasn't done it yet (it isn't set for every deadline).
+	 */
+	private async liveRow(now: number, except: WebSocket): Promise<RoomRow | null> {
+		const row = this.ctx.storage.kv.get<RoomRow>(ROW);
+		if (!row) return null;
+		return this.endIfOver(row, now, except);
+	}
+
+	private async endIfOver(row: RoomRow, now: number, except?: WebSocket): Promise<RoomRow | null> {
+		if (now >= row.expiresAt) {
+			await this.end(CLOSE.expired, 'expired', except);
+			return null;
+		}
+		const grace = graceEndsAt(row);
+		if (grace !== null && now >= grace) {
+			await this.end(CLOSE.fatal, 'host-gone', except);
+			return null;
+		}
+		return row;
+	}
+
+	/** Ends the room: every socket is closed and the row and alarm are deleted. */
+	private async end(code: number, error: ErrorCode | null, except?: WebSocket): Promise<void> {
+		for (const socket of this.live()) {
+			if (socket.ws === except) continue;
+			if (error) send(socket.ws, { type: 'error', code: error, message: 'the room has ended' });
+			this.close(socket, code, error ?? 'the host closed the room');
+		}
+		await this.ctx.storage.deleteAlarm();
+		await this.ctx.storage.deleteAll();
+	}
+
+	/** Points the one alarm at the next deadline that needs it, writing only if that moved. */
+	private async syncAlarm(row: RoomRow, except?: WebSocket): Promise<void> {
+		const current = await this.ctx.storage.getAlarm();
+		const next = nextAlarm(row, current, this.sender(except) !== undefined);
+		if (current !== next) await this.ctx.storage.setAlarm(next);
+	}
+
+	/**
+	 * Closes sockets that never sent their first frame in time. Checked at every event rather than with an
+	 * alarm of their own: such a socket holds no seat, so it can wait for the next event at no cost.
+	 */
+	private closeLate(now: number): void {
+		for (const socket of this.live()) {
+			if (socket.att.state === 'pending' && now - socket.att.connectedAt > LIMITS.firstFrameMs) {
+				this.fail(socket, 'bad-message', 'no first frame within 10 seconds');
+			}
+		}
+	}
+
+	// --- Sockets ------------------------------------------------------------------------------------
+
+	/** Open sockets the Room hasn't closed, optionally of one role. */
+	private live(role?: Role): Socket[] {
+		const sockets: Socket[] = [];
+		for (const ws of this.ctx.getWebSockets(role)) {
+			const att = attachment(ws);
+			if (att && att.state !== 'closed' && ws.readyState === OPEN) sockets.push({ ws, att });
+		}
+		return sockets;
+	}
+
+	private active(role: Role, except?: WebSocket): Socket[] {
+		return this.live(role).filter(
+			(socket) => socket.att.state === 'active' && socket.ws !== except
+		);
+	}
+
+	private host(except?: WebSocket): Socket | undefined {
+		return this.active('host', except)[0];
+	}
+
+	private sender(except?: WebSocket): Socket | undefined {
+		return this.active('sender', except)[0];
+	}
+
+	private fail(socket: Socket, code: ErrorCode, message: string): void {
+		send(socket.ws, { type: 'error', code, message });
+		this.close(socket, code === 'expired' ? CLOSE.expired : CLOSE.fatal, code);
+	}
+
+	private close(socket: Socket, code: number, reason: string): void {
+		socket.att.state = 'closed';
+		save(socket);
+		try {
+			socket.ws.close(code, reason);
+		} catch {
+			// Already closing.
+		}
+	}
+}

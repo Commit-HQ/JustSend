@@ -12,26 +12,45 @@ Upgrade: websocket
 ```
 
 - `roomId` is 22 base64url characters (`^[A-Za-z0-9_-]{22}$`). The browsers derive it from the link ([protocol.md](protocol.md)); the server only checks the format.
-- `role` is `host` or `sender`. `v` is the version of this contract, currently `1`.
-- The `Origin` header must be the site's own origin. Local development also accepts `http://localhost:*` and `http://127.0.0.1:*`.
+- `role` is `host` or `sender`. `v` is the version of this contract, currently `1`. Other query parameters are ignored.
+- The `Origin` header must equal the origin of the request URL. The pages and the API are always served from the same origin, so this one rule covers local development, previews and custom domains without configuration. A missing `Origin` is refused too; browsers always send it on a WebSocket upgrade.
 
-The Worker answers before upgrading:
+The Worker answers before upgrading, checking in this order, with a JSON body `{"error": "<code>"}`:
 
-| Status | When                                                                       |
-| ------ | -------------------------------------------------------------------------- |
-| `426`  | Not a WebSocket upgrade                                                    |
-| `400`  | Malformed `roomId`, `role` or `v`                                          |
-| `403`  | Wrong `Origin`                                                             |
-| `429`  | Too many rooms created from one address (host only), see [Limits](#limits) |
+| Status | Code               | When                                                                                    |
+| ------ | ------------------ | --------------------------------------------------------------------------------------- |
+| `426`  | `upgrade-required` | Not a WebSocket upgrade                                                                 |
+| `400`  | `bad-room-id`      | Malformed `roomId`                                                                      |
+| `400`  | `bad-role`         | Missing or unknown `role`                                                               |
+| `400`  | `bad-version`      | `v` isn't `1`                                                                           |
+| `403`  | `bad-origin`       | `Origin` missing or not the request's own                                               |
+| `429`  | `rate-limited`     | Too many rooms claimed from one address (host only), see [Limits](#limits)              |
+| `503`  | `capacity`         | A Durable Object couldn't be reached, see [Running out of quota](#running-out-of-quota) |
+| `500`  | `internal`         | The deployment is misconfigured (`ICE_SERVERS` isn't a JSON array)                      |
 
-A browser that gets `429` or `5xx` on the upgrade, or Cloudflare's error 1027, shows "JustSend is busy right now" rather than a generic failure: on the Free plan that is what an exhausted daily quota looks like, and the Room can't say so itself.
+A browser can't read the status of a failed WebSocket upgrade: it only sees the socket close with `1006`. So when a connection fails before `claimed` or `joined`, the browser asks [`GET /api/health`](#health) to tell "busy today" from "offline".
+
+## Health
+
+```
+GET /api/health
+```
+
+| Answer                                 | Meaning                                                                                                               |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `204`                                  | The Worker and its Durable Objects can serve right now (it makes one cheap call to the Stats object to prove it).     |
+| `503` `{"error":"capacity"}`           | The Worker runs, but a Durable Object call failed: a daily Free plan limit is used up. Show "JustSend is busy today". |
+| `429`, or Cloudflare's error page 1027 | Cloudflare itself refused: the Worker's own daily requests are used up. Also "busy today".                            |
+| No answer (network error)              | The browser is offline, or Cloudflare can't be reached.                                                               |
+
+Each call is one Worker request and one Durable Object request, so browsers call it only after a failed connection, not on a timer.
 
 ## Frames
 
-- Text frames only, each one JSON object with a string `type`. Binary frames close the socket with `1003`.
-- A frame is at most 65,536 bytes. Larger closes with `1009`.
-- The literal text `ping` is answered with `pong` by the runtime without waking the Room. Browsers send it every 30 seconds so proxies and NATs keep the socket open.
-- Anything else that doesn't parse, has an unknown `type`, or comes in the wrong order gets an `error` with code `bad-message` and the socket is closed.
+- Text frames only, each one JSON object with a string `type`. Fields the Room doesn't know are ignored. Binary frames close the socket with `1003`.
+- A frame is at most 65,536 bytes of UTF-8. Larger closes with `1009`.
+- The literal text `ping` is answered with `pong` by the runtime without waking the Room, and doesn't count toward the frame limits. Browsers send it every **50 seconds**, see [Keeping the socket open](#keeping-the-socket-open).
+- Anything else that doesn't parse, has an unknown `type`, has a malformed field, or comes in the wrong order gets an `error` with code `bad-message` and the socket is closed.
 
 ## Host
 
@@ -41,8 +60,8 @@ The host's first frame must be `claim`, within 10 seconds of connecting.
 { "type": "claim", "token": "<43 base64url characters: 32 random bytes>" }
 ```
 
-- If the room doesn't exist, the Room creates it and stores `SHA-256(token)`.
-- If it exists and the token hashes to the stored value, this is the same host coming back (a network blip): the new socket takes over, any older host socket is closed with `4001`, and a sender waiting in the room gets `host-back`.
+- If the room doesn't exist, the Room creates it and stores `SHA-256(token)`. A room that has ended (closed, expired, or its host's grace period over) no longer exists, so the same link can be claimed afresh, by anyone.
+- If it exists and the token hashes to the stored value, this is the same host coming back (a network blip): the new socket takes over, any older host socket is closed with `4001`, and the sender in the room, if any, gets `host-back`. This happens on every reclaim, even when the old socket hadn't dropped yet as far as the Room knew (so the sender may get `host-back` without a `host-left` before it). The room keeps its original `expiresAt`.
 - If it exists with a different token: `error` `room-taken`, then close.
 
 The Room answers a successful claim with:
@@ -72,15 +91,19 @@ The host receives:
 { "type": "signal", "from": "<peerId>", "data": "<string>" }
 ```
 
-A `signal` addressed to anyone but the current sender is dropped silently (that sender may have just left).
+- A peer id is 8 base64url characters. `to` and `peer` must have that shape or the frame is a `bad-message`.
+- A `signal` or `kick` for anyone but the current sender is dropped silently (that sender may have just left or been replaced).
+- After a `kick`, the host gets `peer-left` for that sender like after any other departure. A kick only closes the socket: a sender that has the link can join again, and a browser must not reconnect by itself after `4002`.
 
 ## Sender
 
 A sender's browser connects only after the person has picked files, so link scanners in mail and chat that open the page never occupy the room. Its first frame must be `join`, within 10 seconds.
 
 ```jsonc
-{ "type": "join" }
+{ "type": "join", "token": "<43 base64url characters: 32 random bytes>" }
 ```
+
+The token is the sender's own, generated once per page (not per connection), mirroring the host's `claim`. It lets a sender whose network changed take its own seat back while its old socket may still linger, half-open, on the server. The Room keeps only `SHA-256(token)`, in the socket's attachment.
 
 The Room answers with one of:
 
@@ -90,14 +113,21 @@ The Room answers with one of:
 { "type": "error", "code": "busy" }      // another sender is in the room
 ```
 
-and tells the host `peer-joined`. After joining, the sender sends and receives:
+- **No sender in the room:** the sender joins and the host gets `peer-joined`.
+- **A sender with the same token is in the room:** the new socket takes over. The old one is closed with `4001`, and the host gets `peer-left` for the old peer id, then `peer-joined` for the new one. **Every connection gets a new peer id**, so signals still on their way to or from the old connection can't be mistaken for the new one's.
+- **A sender with a different token is in the room:** `busy`.
+- `hostPresent` is `false` while the host's socket is away within its grace period. The sender then waits for `host-back`.
+
+After joining, the sender sends and receives:
 
 ```jsonc
 { "type": "signal", "data": "<string>" }                   // always to the host
 { "type": "signal", "from": "host", "data": "<string>" }   // from the host
 { "type": "host-left" }                                    // host's socket dropped; it has a grace period to return
-{ "type": "host-back" }                                    // host reclaimed the room
+{ "type": "host-back" }                                    // host reclaimed the room: start the WebRTC negotiation over
 ```
+
+A sender's `signal` while the host is away is dropped silently.
 
 A sender may also send, once per connection:
 
@@ -106,7 +136,7 @@ A sender may also send, once per connection:
 { "type": "report", "event": "ice-ok" }       // it could
 ```
 
-These only increment anonymous daily counters ([Stats](#stats)); nothing about the room or the people is kept.
+These only increment anonymous daily counters ([Stats](#stats)); nothing about the room or the people is kept. A second `report` on the same connection is ignored, not an error.
 
 ## Errors and closing
 
@@ -114,47 +144,76 @@ These only increment anonymous daily counters ([Stats](#stats)); nothing about t
 { "type": "error", "code": "<code>", "message": "<for developers, never shown verbatim>" }
 ```
 
-| Code           | Meaning                                             | Fatal |
-| -------------- | --------------------------------------------------- | ----- |
-| `bad-message`  | Malformed, unknown, oversized or out-of-order frame | yes   |
-| `room-taken`   | `claim` with a token that doesn't match             | yes   |
-| `no-host`      | The room doesn't exist or has ended                 | yes   |
-| `busy`         | Another sender is already in the room               | yes   |
-| `expired`      | The room reached its hard end                       | yes   |
-| `host-gone`    | The host didn't come back within the grace period   | yes   |
-| `rate-limited` | Too many frames                                     | yes   |
+| Code           | Meaning                                                                                     | Fatal |
+| -------------- | ------------------------------------------------------------------------------------------- | ----- |
+| `bad-message`  | Malformed, unknown or out-of-order frame, or no first frame within 10 seconds               | yes   |
+| `room-taken`   | `claim` with a token that doesn't match                                                     | yes   |
+| `no-host`      | The room doesn't exist or has ended                                                         | yes   |
+| `busy`         | Another sender is already in the room                                                       | yes   |
+| `expired`      | The room reached its hard end                                                               | yes   |
+| `host-gone`    | The host didn't come back within the grace period; the room has ended                       | yes   |
+| `rate-limited` | Too many frames                                                                             | yes   |
+| `capacity`     | The Room couldn't complete the step, most likely because a daily Free plan limit is used up | yes   |
 
-Every fatal error is followed by closing the socket with `4004`. Other close codes:
+Every fatal error is followed by closing the socket with `4004`, except `expired`, which closes with `4003`. Other close codes:
 
-| Code   | Meaning                                     |
-| ------ | ------------------------------------------- |
-| `4000` | The host closed the room                    |
-| `4001` | Replaced by a newer socket of the same host |
-| `4002` | Kicked by the host                          |
-| `4003` | The room expired                            |
-| `4004` | After a fatal `error` frame                 |
-| `1003` | Binary frame                                |
-| `1009` | Frame too large                             |
+| Code   | Meaning                                                         |
+| ------ | --------------------------------------------------------------- |
+| `4000` | The host closed the room                                        |
+| `4001` | Replaced by a newer socket with the same token (host or sender) |
+| `4002` | Kicked by the host                                              |
+| `4003` | The room expired (after an `expired` error)                     |
+| `4004` | After any other fatal `error` frame                             |
+| `1003` | Binary frame                                                    |
+| `1009` | Frame too large                                                 |
+
+**Reconnecting.** A browser whose socket closes with `1006` or `1001` (network change, sleep) reconnects with the same token: the host with `claim`, the sender with `join`. On `4000`, `4001`, `4002`, `4003` or `4004` it does not reconnect by itself: the room has ended, another tab or connection of the same person has taken over, or the Room said why in the `error` before. A connection that fails before it opens is checked with [`/api/health`](#health).
 
 ## Limits
 
-| What                      | Limit                                                                                       |
-| ------------------------- | ------------------------------------------------------------------------------------------- |
-| Hosts per room            | 1 socket (a newer one with the right token replaces it)                                     |
-| Senders per room          | 1 at a time (`busy` for others)                                                             |
-| Frame size                | 65,536 bytes; `data` at most 60,000 characters                                              |
-| Frames per socket         | 120 per minute, 2,000 in total (`rate-limited`)                                             |
-| Time to first frame       | 10 seconds                                                                                  |
-| Host grace period         | 5 minutes after the host's socket drops without `close`; then `host-gone` and the room ends |
-| Room lifetime             | 24 hours from the first `claim`; then `expired`                                             |
-| Rooms created per address | 20 per minute (`429`), if the plan offers rate limiting; never stored                       |
+| What                      | Limit                                                                                                |
+| ------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Hosts per room            | 1 socket (a newer one with the right token replaces it)                                              |
+| Senders per room          | 1 at a time (`busy` for others; a newer one with the same token replaces it)                         |
+| Frame size                | 65,536 bytes; `data` at most 60,000 characters                                                       |
+| Frames per socket         | 120 per minute (a fixed window from the first frame of each minute), 2,000 in total (`rate-limited`) |
+| Time to first frame       | 10 seconds                                                                                           |
+| Host grace period         | 5 minutes after the host's socket drops without `close`; then `host-gone` and the room ends          |
+| Room lifetime             | 24 hours from the first `claim`; then `expired`                                                      |
+| Rooms created per address | 20 host upgrades per minute (`429`), counted per Cloudflare location; never stored                   |
+
+The per-address limit uses Workers' [rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) (`HOST_UPGRADES` in `wrangler.jsonc`), which has no price of its own and keeps its counters in memory at each Cloudflare location. It is keyed by a SHA-256 hash of `CF-Connecting-IP`, so not even the limiter gets the address itself, and nothing about it is stored. The count is approximate by design: it slows down a script filling the day's quota with empty rooms, nothing more. Sender upgrades aren't limited, since they don't create anything.
+
+## Deadlines
+
+The Room has one alarm, and it is only moved when the deadline it guards actually changes, because every `setAlarm()` is a row written and every alarm that rings is a request. Deadlines that nobody needs to hear about at that moment are instead enforced at the next event (a frame, a connection, a socket closing, or the alarm), which costs nothing:
+
+| Deadline                         | Enforced by                                                                                                                                                                                                                                                                                                    |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Room lifetime (24 hours)         | The alarm, always: idle sockets must be closed and the row deleted. Set once, at the first `claim`.                                                                                                                                                                                                            |
+| Host grace period (5 minutes)    | The alarm while a sender is in the room, since it must be told `host-gone`. With no sender, at the next event: a sender who joins after the grace period gets `no-host`, and a host who claims after it starts a new room. Once the alarm is moved to the grace period, it stays there until the host returns. |
+| Time to first frame (10 seconds) | At the next event, including the late socket's own first frame (`bad-message`). Such a socket holds no seat, so waiting costs nothing.                                                                                                                                                                         |
 
 ## What the Room keeps
 
-- Per socket, in its WebSocket attachment: role, peer id, connection time, frame counters.
-- In Durable Object storage, one row: the token hash, when the room was created, and since when the host has been away, if it is.
-- Nothing else. No addresses, no room ids in logs, no message contents. The Room must hold no state in memory that it can't rebuild from `getWebSockets()`, the attachments and that row, because it can be evicted from memory at any time while sockets stay open.
-- When the room ends, all sockets are closed and the row is deleted with `deleteAll()`.
+- Per socket, in its WebSocket attachment: role, whether it has claimed or joined, connection time, frame counters, and for a sender its peer id, `SHA-256(token)` and whether it has reported.
+- In Durable Object storage, one row: the host's token hash, when the room was created and ends, and since when the host has been away, if it is. It is written when the room is created, when the host leaves and when it comes back, never for a message.
+- Nothing else. No addresses, no room ids in logs, no message contents. The Room holds no state in memory: it reads the sockets (`getWebSockets()`), their attachments and that row at every event, because it can be evicted from memory at any time while sockets stay open.
+- When the room ends, all sockets are closed and the row and the alarm are deleted (`deleteAll()`).
+
+## Keeping the socket open
+
+Cloudflare closes a WebSocket after a while with no data in either direction (commonly about 100 seconds), and so can proxies and NATs on the way. The browsers send `ping` every **50 seconds**, which keeps them well inside that. Chrome throttles timers in tabs hidden for a while to one wake-up a minute, which stretches any interval under 60 seconds to 60 at most; an interval of 60 seconds or more could stretch towards 120 and be cut off. A browser that gets no `pong` within two intervals treats the socket as dead and reconnects.
+
+Cloudflare documents that auto-responses cost no duration, but not whether the incoming `ping` counts as a request. This contract assumes it does, as an incoming WebSocket message at 20 to 1: one socket pinging every 50 seconds for a day is 1,728 messages, or about 86 of the Free plan's 100,000 daily Durable Object requests. A host waiting a whole day costs that; a sender only pings during its transfer.
+
+## Running out of quota
+
+On the Workers Free plan, going over a daily limit refuses requests until 00:00 UTC; nothing is billed ([decisions.md](decisions.md)).
+
+- **Worker requests** (100,000 a day): Cloudflare answers itself, with error 1027, before the Worker runs. Static pages are not affected.
+- **Durable Object requests, duration or storage**: the Worker's call to the Room or the Stats object fails. Cloudflare doesn't document the exact error for these, so the Worker answers every failure to reach a Durable Object with `503 {"error":"capacity"}`, and never passes on what the error said.
+- **Rows written** (100,000 a day) or **stored data** (5 GB): storage writes fail inside the Room. A `claim` or `join` that can't be completed gets the fatal `error` `capacity`.
 
 ## ICE servers
 
@@ -162,10 +221,14 @@ The `iceServers` sent in `claimed` and `joined` come from the Worker variable `I
 
 ## Stats
 
-`GET /api/stats` returns the anonymous counters for the last 30 days, oldest first:
+`GET /api/stats` returns the anonymous counters for the last 30 days (UTC dates, today included), oldest first, with `Cache-Control: public, max-age=300`. Days without reports are left out.
 
 ```json
 { "days": [{ "date": "2026-12-19", "iceFailed": 3, "iceOk": 41 }] }
 ```
 
-They answer one question: how often can two networks not connect directly. That decides whether JustSend needs a relay.
+They answer one question: how often can two networks not connect directly. That decides whether JustSend needs a relay. The Room passes each sender connection's one `report` to the single Stats object, named `global`, which keeps a row per day and deletes rows older than 30 days.
+
+## Other addresses
+
+Every other address under `/api/` answers `404 {"error":"not-found"}`; `/api/health` and `/api/stats` answer `405 {"error":"method-not-allowed"}` to anything but `GET` and `HEAD`. All `/api/*` answers carry `Cache-Control: no-store` (except `/api/stats`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, a `Content-Security-Policy` of `default-src 'none'; frame-ancestors 'none'`, and same-origin `Cross-Origin-Resource-Policy` and `Cross-Origin-Opener-Policy`. There is no CORS: only the site's own pages may call the API.
