@@ -372,11 +372,13 @@ When the data channel dies (a Wi-Fi blip, a locked phone) and both pages are sti
 
 `resume` is valid only as the first control message of an attachment, and the sender accepts only one `resume-from` per `resume`, so an honest sender never encrypts two different chunks under the same key and nonce. A `resume-from` that goes back before a `file-done` or an `ack` the host already sent is `unexpected-message`.
 
-**A new manifest while a batch is incomplete:** the host aborts only the in-progress file (`FileWriter.abort()`); completed files stay, since they were delivered. Frames from a dropped connection that were not yet processed are discarded.
+**Frames around the gap.** Frames that arrived before a channel closed are authentic, so each side still handles them until a new attachment begins; from then on, any still waiting from the old channel are discarded, and only the new attachment's `resume` counts. A write that finishes after the gap counts as written, but its `ack` or `file-done` isn't sent on the new channel: the answer to `resume` covers it.
+
+**A new manifest while a batch is incomplete:** the host aborts only the in-progress file (`FileWriter.abort()`); completed files stay, since they were delivered.
 
 ## 12. Cancel and errors
 
-**Cancel.** Either side can cancel the current batch with `cancel(transferId, 0)`. The host aborts the in-progress file and keeps the completed ones. After cancelling, the host ignores data frames still in flight for that batch without decrypting them, and the sender ignores everything for it except `ack` and `file-done`, which still update what it shows.
+**Cancel.** Either side can cancel the current batch with `cancel(transferId, 0)`. The host aborts the in-progress file and keeps the completed ones. After cancelling, the host ignores data frames still in flight for that batch without decrypting them, and the sender ignores everything for it except `ack` and `file-done`, which still update what it shows. The host handles frames in order, so a sender's `cancel` takes effect after the chunks sent before it, at most one window; if those complete the batch first, the files were delivered and the sender's late receipts say so. A host's own cancel takes effect at once.
 
 **Storage errors.** If `Sink.check`, `Sink.create`, `FileWriter.write` or `FileWriter.close` rejects, the host aborts the in-progress file and sends `cancel` with reason 1, 2 or 3 for the `SinkError` code `storage-full`, `permission-lost` or `io` (any other rejection counts as `io`). The batch fails with that code on both sides; the connection stays usable for another batch.
 
@@ -442,15 +444,15 @@ Within v1, `hello` and `init` each carry a `flags` field and an extensions field
 | `publicKey`                               | the host's X-Wing public key                                                                                                                                                     |
 | `pin`, `roomId`, `link`                   | [§3](#3-the-link-and-the-room-id)                                                                                                                                                |
 | `hpkeInfo`, `exporterContext`, `exported` | [§4.3](#43-what-each-side-does)                                                                                                                                                  |
-| `hello`, `init`, `accept`                 | the Room messages, as base64url strings                                                                                                                                          |
+| `helloB64`, `initB64`, `acceptB64`        | the Room messages, as the base64url `data` strings                                                                                                                               |
 | `enc`, `transcriptHash`, `session`        | [§5](#5-the-key-schedule)                                                                                                                                                        |
 | `keys`                                    | every derived key, by name                                                                                                                                                       |
-| `signal`                                  | one sealed signal: payload, counter, the resulting `data` string                                                                                                                 |
-| `manifest`                                | a one-file manifest's plaintext, and the sealed control frame carrying it (counter 0, sender → host)                                                                             |
+| `signal`                                  | one sealed signal: payload, counter, direction, and the resulting `dataB64` string                                                                                               |
+| `manifest`                                | the plaintext of a manifest of two files (the test file, then an empty one) and the sealed control frame carrying it (counter 0, sender → host)                                  |
 | `file`                                    | the file key; the first chunk's frame (its length, first 64 bytes, last 16 bytes and SHA-256) and the full last-chunk frame                                                      |
 | `emptyFile`                               | the file key of file index 1 and the single frame of an empty file                                                                                                               |
 
-The test file's content is byte `i mod 251` at offset `i`, and its size is `CHUNK + 100`, so it has one full chunk and a short last one.
+The test file's content is byte `i mod 251` at offset `i`, and its size is `CHUNK + 100`, so it has one full chunk and a short last one. `src/core/vectors.test.ts` regenerates every value and compares; the derivations were also checked independently of the reference code, from this document alone.
 
 The implementation is also checked against the published vectors of its building blocks: X-Wing (`draft-connolly-cfrg-xwing-kem-11`, Appendix C), HPKE with X-Wing (`draft-ietf-hpke-pq-05`, Appendix A.5: key schedule and exports), and RFC 9180's export-only suite (Appendix A.7). They are in `src/core/vectors/` too.
 
