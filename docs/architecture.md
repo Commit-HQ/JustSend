@@ -23,7 +23,7 @@ Host (receive page)            Room (Worker)              Sender (send page)
 ───────────────────            ─────────────              ──────────────────
 Create link: pick folder
 or open OPFS, make keys, link
-= origin/to#v1.<pin>.<room>
+= origin/to#v1.<pin>.<secret>
 claim(token) ───────────────▶  claimed
                                                 ◀──────── join(token)   (only when Send is pressed)
                      peer-joined ◀─ ─ ─ ─ ─ ─   joined ─ ─▶
@@ -36,7 +36,7 @@ accept ─────────── signal ──────────�
       ──────────── file-done per file ─────── batch-done ─────────────────────▶ Delivered
 ```
 
-The pin in the link's fragment is the host's public key fingerprint; it never reaches the server. The sender refuses a `hello` whose keys don't match it, so the Room can't put itself in the middle. Every SDP description and ICE candidate is sealed with the handshake's keys before it goes through the Room.
+The pin in the link's fragment is a fingerprint of the host's public key. It isn't secret: the Room relays that key in `hello`, so it could work the pin out, but it can't make a key of its own that matches it. The secret never reaches the server. The sender refuses a `hello` whose keys don't match it, so the Room can't put itself in the middle. Every SDP description and ICE candidate is sealed with the handshake's keys before it goes through the Room.
 
 The host always starts a handshake ([decisions.md](decisions.md#the-host-starts-every-handshake)): when a new sender joins, when the Room's `claimed` names a sender it has no working connection with, and when a connection that had opened dies while that sender is still in the room. A sender that comes back on a new socket is marked `returning` by the Room ([signaling.md](signaling.md#host)); if the host's channel with it is still open, that channel simply carries on. A first connection that never opened isn't retried: both pages say they can't connect. Handshakes go through a small budget (a few at once, then one every 5 seconds, and never more frames than the Room allows), so a page joining and leaving over and over gets a handful of hellos and the sender who stays gets its own within seconds. A newer `hello` replaces an older handshake, but the sender keeps a connection that is open until the new handshake's `accept` proves the hello was the host's own: a replayed one can't interrupt a transfer. Each handshake makes a brand-new `RTCPeerConnection`, with the sender making the offer. When its channel opens, the session is detached from the old transport and attached to the new one with that handshake's keys. A connection's keys are never reused.
 

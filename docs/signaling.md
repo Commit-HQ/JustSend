@@ -24,7 +24,7 @@ The Worker answers before upgrading, checking in this order, with a JSON body `{
 | `400`  | `bad-role`         | Missing or unknown `role`                                                               |
 | `400`  | `bad-version`      | `v` isn't `1`                                                                           |
 | `403`  | `bad-origin`       | `Origin` missing or not the request's own                                               |
-| `429`  | `rate-limited`     | Too many rooms claimed from one address (host only), see [Limits](#limits)              |
+| `429`  | `rate-limited`     | Too many rooms claimed, or senders connected, from one address, see [Limits](#limits)   |
 | `503`  | `capacity`         | A Durable Object couldn't be reached, see [Running out of quota](#running-out-of-quota) |
 | `500`  | `internal`         | The deployment is misconfigured (`ICE_SERVERS` isn't a JSON array)                      |
 
@@ -43,7 +43,7 @@ GET /api/health
 | `429`, or Cloudflare's error page 1027 | Cloudflare itself refused: the Worker's own daily requests are used up. Also "busy today".                            |
 | No answer (network error)              | The browser is offline, or Cloudflare can't be reached.                                                               |
 
-Each call is one Worker request and one Durable Object request, so browsers call it only after a failed connection, not on a timer.
+Each call is one Worker request and one Durable Object request, so browsers call it only after a failed connection, not on a timer. Past 60 calls a minute from one address it answers `204` without the Durable Object call ([Limits](#limits)).
 
 ## Frames
 
@@ -189,7 +189,7 @@ Every fatal error is followed by closing the socket with `4004`, except `expired
 | Health checks per address | 60 per minute; past that, `204` without asking the Durable Object                                    |
 | Stats reads per address   | 10 per minute (`429`)                                                                                |
 
-**Per-address limits.** The last four rows use Workers' [rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) (`HOST_UPGRADES`, `SENDER_UPGRADES`, `HEALTH_CHECKS` and `STATS_READS` in `wrangler.jsonc`), one counter per kind of request, so running out of one never affects another.
+**Per-address limits.** The last four rows use Workers' [rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) (`HOST_UPGRADES`, `SENDER_UPGRADES`, `HEALTH_CHECKS` and `STATS_READS` in `wrangler.jsonc`), one counter per kind of request, so running out of one never affects another. Requests from the loopback address, which only local development and the tests make (Cloudflare never reports one for a visitor), aren't limited.
 
 - **What an address is.** All of an IPv4 address, or the first 64 bits of an IPv6 address: ISPs hand out IPv6 at least a /64 at a time, so one machine could otherwise rotate through endless fresh addresses. An IPv4-mapped IPv6 address counts as its IPv4 address.
 - **Nothing is stored.** The key is a SHA-256 hash of the address from `CF-Connecting-IP`, so not even the limiter gets the address itself. The binding keeps its counts in memory at each Cloudflare location. Cloudflare lists no price for it: the request that calls it is the only thing counted, and on a Free plan account with no card nothing can be billed anyway.
