@@ -1,0 +1,30 @@
+/* The fonts are bundled and served from the site itself, never from a font CDN. */
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+
+:root {
+	color-scheme: dark;
+	--font-sans: 'Geist Variable', system-ui, sans-serif;
+	--font-mono: 'Geist Mono Variable', ui-monospace, monospace;
+	--bg: #07080b;
+	--fg: #e8eaf0;
+	--muted: #8a90a0;
+}
+
+body {
+	margin: 0;
+	min-height: 100vh;
+	display: grid;
+	place-items: center;
+	background: var(--bg);
+	color: var(--fg);
+	font-family: var(--font-sans);
+}
+
+footer {
+	position: fixed;
+	bottom: 1rem;
+	color: var(--muted);
+	font-family: var(--font-mono);
+	font-size: 0.75rem;
+}
