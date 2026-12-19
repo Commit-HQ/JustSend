@@ -52,6 +52,14 @@ export function mountReceive(actions: ReceiveActions): Mounted<ReceiveView> {
 	const notice = ref(root, 'notice');
 	const noticeTitle = ref(root, 'noticeTitle');
 	const noticeBody = ref(root, 'noticeBody');
+	// Only for a lost folder permission: straight from the click, since the browser asks only during one.
+	const regrant = h('button', {
+		class: 'btn btn-secondary btn-sm',
+		text: 'Allow saving again',
+		attrs: { type: 'button', hidden: true }
+	});
+	regrant.addEventListener('click', () => actions.regrant());
+	noticeBody.after(regrant);
 	const linkBox = ref(root, 'linkBox');
 	const linkStart = ref(root, 'linkStart');
 	const linkEnd = ref(root, 'linkEnd');
@@ -114,7 +122,7 @@ export function mountReceive(actions: ReceiveActions): Mounted<ReceiveView> {
 			view.storage === 'folder'
 				? 'You’ll pick a folder next. Files are saved straight into it.'
 				: view.storage === 'browser'
-					? 'Files are kept in this browser until you save them.'
+					? 'Files are kept in this browser until you save them. For large files, your browser may ask to allow more storage.'
 					: 'This browser can’t receive files. Try a recent version of Chrome, Edge, Firefox or Safari.'
 		);
 		storageHint.dataset.tone = unavailable ? 'problem' : '';
@@ -135,6 +143,7 @@ export function mountReceive(actions: ReceiveActions): Mounted<ReceiveView> {
 			setText(noticeTitle, noticeMessage.title);
 			setText(noticeBody, noticeMessage.body);
 		}
+		setHidden(regrant, view.notice?.kind !== 'permission-lost');
 
 		if (link !== view.link) {
 			link = view.link;

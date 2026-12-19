@@ -38,8 +38,11 @@ export type Problem =
 	| { kind: 'expired' }
 	/** Send page: the link is incomplete or malformed. */
 	| { kind: 'link-invalid' }
-	/** Send page: no such room, the host closed it, or the host never came back. */
-	| { kind: 'link-ended' }
+	/**
+	 * Send page: no such room, the host closed it, or the host never came back. `detail` is for
+	 * developers, as for `failed`.
+	 */
+	| { kind: 'link-ended'; detail?: string }
 	/** Send page: someone else is sending right now. */
 	| { kind: 'link-busy' }
 	| { kind: 'stopped'; by: 'you' | 'them' }
@@ -47,6 +50,8 @@ export type Problem =
 	/** Receive page: private windows can't hold files (Firefox). */
 	| { kind: 'private-window' }
 	| { kind: 'storage-full' }
+	/** The host's browser no longer lets JustSend write into the folder. The host can allow it again. */
+	| { kind: 'permission-lost' }
 	/** `detail` is for developers: shown small and in mono, never as the main message. */
 	| { kind: 'failed'; detail?: string };
 
@@ -125,6 +130,11 @@ export interface ReceiveActions {
 	clearStored(): void;
 	newLink(): void;
 	retry(): void;
+	/**
+	 * Folder storage, after a permission-lost notice: ask to write into the folder again. Called
+	 * synchronously inside the click, since the browser only asks during one.
+	 */
+	regrant(): void;
 }
 
 export interface SendActions {

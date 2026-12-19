@@ -18,6 +18,8 @@ const problems: Problem[] = [
 	{ kind: 'unsupported', what: 'storage' },
 	{ kind: 'private-window' },
 	{ kind: 'storage-full' },
+	{ kind: 'permission-lost' },
+	{ kind: 'link-ended', detail: 'pin-mismatch' },
 	{ kind: 'failed', detail: 'sctp-failure' }
 ];
 
@@ -57,6 +59,16 @@ describe('problem messages', () => {
 			{ locale: 'en-GB', timeZone: 'Europe/Zagreb' }
 		);
 		expect(message.body).toContain('Try again after 01:00 tomorrow.');
+	});
+
+	it('say the link stays open when a notice is about a lost connection', () => {
+		const message = problemMessage(
+			{ kind: 'failed', detail: 'connection lost' },
+			'receive',
+			'notice'
+		);
+		expect(message.body).toContain('The link stays open');
+		expectPlain(message.title);
 	});
 
 	it('keep developer detail apart from the message', () => {

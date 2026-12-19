@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 
-// The interface in the production build, before the app is wired in: the start screens render, the
-// controls work by keyboard, nothing complains in the console, and the development mock isn't there.
+// The interface in the production build: the start screens render, the controls work by keyboard,
+// nothing complains in the console, and the development mock isn't there.
 
-/** Console warnings and errors, and page errors. console.info (the "not wired yet" notes) is fine. */
+/** Console warnings and errors, and page errors. */
 function complaints(page: Page): string[] {
 	const found: string[] = [];
 	page.on('console', (message) => {
@@ -15,15 +15,27 @@ function complaints(page: Page): string[] {
 
 test('the receive page starts with Create link', async ({ page }) => {
 	const found = complaints(page);
+	// A folder picker that records being opened and never answers, as if the person were still choosing.
+	await page.addInitScript(() => {
+		Object.defineProperty(window, 'showDirectoryPicker', {
+			configurable: true,
+			value: () => {
+				(window as unknown as { pickerOpened: boolean }).pickerOpened = true;
+				return new Promise(() => {});
+			}
+		});
+	});
 	await page.goto('/');
 	await expect(page.getByRole('heading', { level: 1, name: 'Ask anyone for files' })).toBeVisible();
 	const create = page.getByRole('button', { name: 'Create link' });
 	await expect(create).toBeVisible();
-	// The click reaches the action directly (the app needs that to open the folder picker).
-	const info = page.waitForEvent('console', (message) => message.text().includes('createLink'));
+	// The key press reaches the folder picker within the same event: it needs the user activation.
 	await create.focus();
 	await page.keyboard.press('Enter');
-	expect((await info).type()).toBe('info');
+	expect(
+		await page.evaluate(() => (window as unknown as { pickerOpened?: boolean }).pickerOpened)
+	).toBe(true);
+	await expect(page.getByRole('button', { name: 'Creating link…' })).toBeVisible();
 	// The other screens stay hidden until the app moves on.
 	await expect(page.locator('[data-screen="session"]')).toBeHidden();
 	await expect(page.locator('[data-screen="ended"]')).toBeHidden();
@@ -34,7 +46,8 @@ test('the send page starts with a big Choose files button that opens the file pi
 	page
 }) => {
 	const found = complaints(page);
-	await page.goto('/to#v1.example');
+	// A well-formed link. Nothing connects until Send, so it needn't lead anywhere.
+	await page.goto(`/to#v1.${'A'.repeat(43)}.${'A'.repeat(22)}`);
 	await expect(page.getByRole('heading', { level: 1, name: 'Send files' })).toBeVisible();
 	const choose = page.getByRole('button', { name: /Choose files/ });
 	await expect(choose).toBeVisible();
@@ -46,11 +59,9 @@ test('the send page starts with a big Choose files button that opens the file pi
 	await page.keyboard.press('Enter');
 	const picker = await chooser;
 	expect(picker.isMultiple()).toBe(true);
-	const info = page.waitForEvent('console', (message) => message.text().includes('addFiles'));
 	await picker.setFiles([{ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('a') }]);
-	expect((await info).type()).toBe('info');
-	// Nothing picked yet as far as the app is concerned, so there's nothing to send.
-	await expect(page.getByRole('button', { name: /^Send/ })).toBeHidden();
+	await expect(page.getByRole('button', { name: 'Send 1 file' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Remove a.txt' })).toBeVisible();
 	expect(found).toEqual([]);
 });
 
