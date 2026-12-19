@@ -1,0 +1,3 @@
+# JustSend has nothing to hide from search engines, only its signaling API to keep them away from.
+User-agent: *
+Disallow: /api/
