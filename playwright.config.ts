@@ -3,6 +3,15 @@ import { defineConfig, devices } from '@playwright/test';
 // E2E_PORT lets several checkouts of the repository run the suite side by side.
 const port = Number(process.env.E2E_PORT ?? 4173);
 
+const chromium = {
+	...devices['Desktop Chrome'],
+	launchOptions: {
+		// Chrome hides local addresses behind mDNS names, which two browsers on one machine can't resolve in
+		// CI. Without it, two contexts see each other's host ICE candidates directly.
+		args: ['--disable-features=WebRtcHideLocalIpsWithMdns']
+	}
+};
+
 // The end-to-end tests run against the production build, served by Wrangler the way Cloudflare serves it,
 // so public/_headers and its CSP apply. `npm run preview` hands the browsers no ICE servers.
 export default defineConfig({
@@ -18,14 +27,15 @@ export default defineConfig({
 	projects: [
 		{
 			name: 'chromium',
-			use: {
-				...devices['Desktop Chrome'],
-				launchOptions: {
-					// Chrome hides local addresses behind mDNS names, which two browsers on one machine can't
-					// resolve in CI. Without it, two contexts see each other's host ICE candidates directly.
-					args: ['--disable-features=WebRtcHideLocalIpsWithMdns']
-				}
-			}
+			testIgnore: /cross-browser\.test\.ts$/,
+			use: chromium
+		},
+		{
+			// Transfers between engines. Chromium is the `browser` fixture; the tests launch Firefox and WebKit
+			// themselves, with what each needs to connect. Apart, so `--project chromium` stays quick.
+			name: 'cross-browser',
+			testMatch: /cross-browser\.test\.ts$/,
+			use: chromium
 		}
 	],
 	webServer: {

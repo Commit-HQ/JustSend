@@ -44,16 +44,27 @@ export function pickView(picked: readonly Picked[]): SendView {
 	};
 }
 
-/** Rows for the batch: `done` only on the file's receipt, which is all core's `done` state means. */
+/**
+ * Rows for the batch: `done` only on the file's receipt, which is all core's `done` state means.
+ *
+ * Core calls a file `active` as soon as its first chunk goes out, which can be while the file before it is
+ * still unacknowledged inside the flow-control window. Only the first file not yet done is shown active,
+ * as the host shows it (it writes one file at a time); the ones after it stay queued until then.
+ */
 export function sendRows(batch: readonly Picked[], snapshot: SenderSnapshot | null): FileRow[] {
+	const files = snapshot?.files ?? [];
+	const current = files.findIndex((progress) => progress.state !== 'done');
 	return batch.map((file, index) => {
-		const progress = snapshot?.files[index];
+		const progress = files[index];
+		let state: FileRow['state'] =
+			progress && snapshot ? rowState(progress.state, snapshot.phase) : 'queued';
+		if (state === 'active' && index !== current) state = 'queued';
 		return {
 			id: file.id,
 			name: file.name,
 			size: file.size,
 			confirmed: progress?.confirmedBytes ?? 0,
-			state: progress && snapshot ? rowState(progress.state, snapshot.phase) : 'queued'
+			state
 		};
 	});
 }

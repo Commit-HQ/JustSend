@@ -8,11 +8,10 @@ import {
 	folderHost,
 	hostStatus,
 	sendFiles,
+	savedHashes,
 	senderStatus,
-	sha256,
 	trickyFiles
 } from './helpers';
-import { readFileSync } from 'node:fs';
 
 // Real transfers between two Chromium contexts, in the production build under its CSP: the host's page
 // and the sender's page find each other through the Room, run the post-quantum handshake, connect
@@ -71,15 +70,7 @@ test('files arrive in browser storage and are saved from there', async ({ browse
 	await expect(hostStatus(host)).toHaveText('Files received');
 
 	const expected = expectedHashes(files);
-	const saved: Record<string, string> = {};
-	for (const name of Object.keys(expected)) {
-		const downloading = host.waitForEvent('download');
-		await host.getByRole('button', { name: `Save ${name}` }).click();
-		const download = await downloading;
-		expect(await download.failure()).toBeNull();
-		saved[download.suggestedFilename()] = sha256(readFileSync((await download.path())!));
-	}
-	expect(saved).toEqual(expected);
+	expect(await savedHashes(host, Object.keys(expected))).toEqual(expected);
 	expect([...hostComplaints, ...senderComplaints]).toEqual([]);
 	await hostContext.close();
 	await senderContext.close();

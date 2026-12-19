@@ -562,6 +562,14 @@ class ReceiveController {
 			default:
 				break;
 		}
+		if (this.#recovery && !isReceiving(this.#batch())) {
+			// The batch ended while reconnecting, as when the sender's cancel was still queued behind the
+			// last chunks when its channel closed. Nothing is left to resume, so stop trying: giving up later
+			// would replace what happened with "connection lost". A sender that still needs a receipt rejoins,
+			// and its peer-joined starts a handshake anyway.
+			this.#endRecovery();
+			if (!this.#link) this.#connection = 'idle';
+		}
 		this.#render();
 	}
 

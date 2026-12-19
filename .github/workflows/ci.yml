@@ -24,7 +24,8 @@ jobs:
       - run: npx playwright install --with-deps chromium firefox webkit
       - run: npm run validate
 
-  # The production build in Chromium, served locally the way Cloudflare serves it.
+  # The production build, served locally the way Cloudflare serves it: the suite in Chromium, and the
+  # cross-browser project's transfers between Chromium and Firefox or WebKit.
   e2e:
     runs-on: ubuntu-latest
     steps:
@@ -34,7 +35,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps chromium firefox webkit
       - run: npm run test:e2e
       - uses: actions/upload-artifact@v4
         if: failure()
