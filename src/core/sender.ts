@@ -385,6 +385,10 @@ export class SenderSession {
 				try {
 					plaintext = await this.#read(batch, fileIndex, chunkIndex);
 				} catch {
+					// A read for a batch that was cancelled or replaced meanwhile says nothing about the current
+					// one. Going round again lets this loop, the only one, carry on with the new batch: a new
+					// batch's pump() returned at once because this one was still running.
+					if (this.#batch !== batch || batch.phase !== 'sending') continue;
 					this.#failBatch(batch, 'source-error', 'source-error');
 					return;
 				}
