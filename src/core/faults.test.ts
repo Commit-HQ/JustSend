@@ -14,9 +14,11 @@ import {
 } from './limits';
 import { ReceiverSession } from './receiver';
 import { SenderSession } from './sender';
+import type { SessionEvent } from './session';
 import { importFileKey, sealChunk } from './stream';
 import {
 	type Intercept,
+	type TransportPair,
 	MemorySink,
 	bytesSource,
 	connect,
@@ -43,24 +45,65 @@ const files = [
 // manifest + 1 + 5 + 1 data frames
 const SENDER_FRAMES = 8;
 
-async function runWith(intercept: Intercept) {
+/** How long one run may take to reach its outcome, in real time, on a busy machine. */
+const RUN_LIMIT_MS = 15_000;
+
+interface Run {
+	sink: MemorySink;
+	sender: SenderSession;
+	receiver: ReceiverSession;
+	senderEvents: SessionEvent[];
+	receiverEvents: SessionEvent[];
+	link: TransportPair;
+}
+
+/**
+ * Sends the files through `intercept` and waits until `outcome` holds. Each frame is decrypted with
+ * WebCrypto, which settles on the thread pool's schedule: a busy machine can look still for several turns
+ * in the middle of a run, so a run waits for a definite outcome, never for a quiet moment.
+ */
+async function runWith(
+	intercept: Intercept,
+	outcome: (run: Run) => boolean,
+	label: string
+): Promise<Run> {
 	const sink = new MemorySink();
 	const sender = new SenderSession();
 	const receiver = new ReceiverSession(sink);
 	const senderEvents = recordEvents(sender);
 	const receiverEvents = recordEvents(receiver);
 	const link = await connect(sender, receiver, { intercept });
+	const run: Run = { sink, sender, receiver, senderEvents, receiverEvents, link };
 	sender.start(bytesSource(files));
-	// Wait until nothing moves any more: no frames, no writes, no events.
-	let last = '';
-	for (let still = 0, round = 0; still < 3 && round < 500; round++) {
+	const deadline = Date.now() + RUN_LIMIT_MS;
+	while (!outcome(run)) {
+		if (Date.now() > deadline) throw new Error(`${label}: no outcome after ${RUN_LIMIT_MS} ms`);
 		await settle(1);
-		const now = `${link.stats.delivered['a-to-b'].frames}/${link.stats.delivered['b-to-a'].frames}/${sink.log.length}/${senderEvents.length}/${receiverEvents.length}`;
-		still = now === last ? still + 1 : 0;
-		last = now;
 	}
-	return { sink, sender, receiver, senderEvents, receiverEvents };
+	return run;
 }
+
+const failedFatally = (events: { type: string; fatal?: boolean }[]) =>
+	events.some((e) => e.type === 'failed' && e.fatal === true);
+
+const running = (phase: string) => ['announcing', 'sending', 'finishing'].includes(phase);
+
+/**
+ * The receiver failed closed (its file in progress is aborted before it says so), and the sender has
+ * heard everything the receiver will ever send. A receiver that had a batch sends `cancel` last, behind
+ * every receipt, and the sender's batch stops running once it has processed either that or `batch-done`
+ * (a cancel after `batch-done` changes nothing). A receiver that failed on the manifest sent nothing.
+ */
+const receiverFailedClosed = (run: Run) =>
+	failedFatally(run.receiverEvents) &&
+	(!run.receiverEvents.some((e) => e.type === 'manifest') || !running(run.sender.snapshot().phase));
+
+/**
+ * The sender failed closed and the receiver has heard its `cancel`: the sender always has a batch to
+ * cancel, and the receiver fails closed on a `cancel` for a protocol error, after every frame before it.
+ */
+const senderFailedClosed = (run: Run) =>
+	failedFatally(run.senderEvents) && failedFatally(run.receiverEvents);
 
 /** Every byte that reached the sink is exactly the sender's byte at that offset. */
 function expectOnlyAuthenticBytes(sink: MemorySink): void {
@@ -74,7 +117,7 @@ function expectOnlyAuthenticBytes(sink: MemorySink): void {
 }
 
 /** Receipts only for files that are really complete in the sink. */
-function expectHonestReceipts(run: Awaited<ReturnType<typeof runWith>>): void {
+function expectHonestReceipts(run: Run): void {
 	const completed = run.sink.completed();
 	for (const event of run.senderEvents) {
 		if (event.type === 'file-done')
@@ -83,12 +126,14 @@ function expectHonestReceipts(run: Awaited<ReturnType<typeof runWith>>): void {
 	}
 }
 
-const failedFatally = (events: { type: string; fatal?: boolean }[]) =>
-	events.some((e) => e.type === 'failed' && e.fatal === true);
-
-describe('a tampered transport', () => {
+// Generous, since a run waits for its outcome however busy the machine is.
+describe('a tampered transport', { timeout: 60_000 }, () => {
 	it('delivers everything when nothing is tampered with', async () => {
-		const run = await runWith((frame) => [frame]);
+		const run = await runWith(
+			(frame) => [frame],
+			(run) => run.senderEvents.some((e) => e.type === 'batch-done' || e.type === 'failed'),
+			'untouched'
+		);
 		expect(run.sender.snapshot().phase).toBe('done');
 		expect(run.sink.completed().size).toBe(3);
 		expect(run.sink.files).toHaveLength(3);
@@ -121,13 +166,20 @@ describe('a tampered transport', () => {
 									? [frame.slice(0, frame.length - 1)]
 									: [frame]
 						: fault(n);
-				const run = await runWith(intercept);
-				expectOnlyAuthenticBytes(run.sink);
-				expectHonestReceipts(run);
 				// The manifest (frame 0) and the last chunk have nothing after them that could reveal the loss.
 				const lost =
 					(n === 0 || n === SENDER_FRAMES - 1) &&
 					(what === 'dropped' || what === 'swapped with the next');
+				// A lost manifest leaves the sender waiting for `ready`, so nothing follows it. A lost last chunk
+				// still lets every file before it complete: the run is over once both of their receipts are in.
+				const outcome = !lost
+					? receiverFailedClosed
+					: n === 0
+						? (run: Run) => run.link.stats.sent['a-to-b'].frames >= 1
+						: (run: Run) => run.senderEvents.filter((e) => e.type === 'file-done').length >= 2;
+				const run = await runWith(intercept, outcome, label);
+				expectOnlyAuthenticBytes(run.sink);
+				expectHonestReceipts(run);
 				if (lost) {
 					// Nobody can notice the gap: it just never completes, and claims nothing.
 					expect(run.sender.snapshot().phase, label).not.toBe('done');
@@ -148,8 +200,8 @@ describe('a tampered transport', () => {
 	it('fails closed when a frame from the receiver is tampered with', async () => {
 		for (let n = 0; n < 4; n++) {
 			for (const offset of [0, 3, 12, -1]) {
-				const run = await runWith(corruptFrame(n, offset, 'b-to-a'));
 				const label = `receiver frame ${n}, byte ${offset}`;
+				const run = await runWith(corruptFrame(n, offset, 'b-to-a'), senderFailedClosed, label);
 				expect(failedFatally(run.senderEvents), label).toBe(true);
 				expectOnlyAuthenticBytes(run.sink);
 				expectHonestReceipts(run);
@@ -158,7 +210,11 @@ describe('a tampered transport', () => {
 	});
 
 	it('tells the other side why it stopped', async () => {
-		const run = await runWith(corruptFrame(3, -1));
+		const run = await runWith(
+			corruptFrame(3, -1),
+			(run) => failedFatally(run.receiverEvents) && failedFatally(run.senderEvents),
+			'frame 3 flipped in its tag'
+		);
 		expect(run.receiverEvents.find((e) => e.type === 'failed')).toEqual({
 			type: 'failed',
 			code: 'auth-failed',
@@ -172,7 +228,7 @@ describe('a tampered transport', () => {
 	});
 
 	it('refuses to resume a session that failed closed', async () => {
-		const run = await runWith(corruptFrame(2, -1));
+		const run = await runWith(corruptFrame(2, -1), receiverFailedClosed, 'frame 2 flipped');
 		await expect(connect(run.sender, run.receiver)).rejects.toMatchObject({
 			code: 'invalid-argument'
 		});

@@ -12,7 +12,12 @@ import { createTransportPair, MemorySink } from '../core/testing';
 import type { SendActions, SendView } from '../ui/view';
 import { SendController } from './send';
 import { fakePageDeps, fakeTimers, FakeUi, idle, until, type Fakes } from './testing/fakes';
-import { ANSWER_TIMEOUT_MS, RECOVERY_LIMIT_MS, ROOM_UNREACHABLE_LIMIT_MS } from './timing';
+import {
+	ANSWER_TIMEOUT_MS,
+	CANT_CONNECT_STAY_MS,
+	RECOVERY_LIMIT_MS,
+	ROOM_UNREACHABLE_LIMIT_MS
+} from './timing';
 
 // The send page's lifecycle with a fake Room and fake connections, and a real host handshake on the other
 // side: when it waits, rejoins, gives up, and what it never lets go of.
@@ -200,6 +205,96 @@ describe('the send page, waiting for the host', () => {
 		// The connection's own timeout decides from here.
 		page.fakes.link().ended('timeout');
 		expect(view(page)).toMatchObject({ screen: 'problem', problem: { kind: 'cant-connect' } });
+	});
+});
+
+describe('the send page, when it can’t connect', () => {
+	it('stays in the room, so the host can say so too, then lets it go after a while', async () => {
+		const page = await sendPage();
+		await pressSend(page);
+		await handshake(page);
+		const signaling = page.fakes.signaling();
+		page.fakes.link().ended('ice-failed');
+		expect(view(page)).toMatchObject({
+			screen: 'problem',
+			problem: { kind: 'cant-connect' },
+			canRetry: true
+		});
+		expect(signaling.done).toBe(false);
+		await vi.advanceTimersByTimeAsync(CANT_CONNECT_STAY_MS - 1);
+		expect(signaling.done).toBe(false);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(signaling.done).toBe(true);
+		expect(view(page)).toMatchObject({ screen: 'problem', problem: { kind: 'cant-connect' } });
+	});
+
+	it('ignores the host meanwhile: only Try again starts over', async () => {
+		const page = await sendPage();
+		await pressSend(page);
+		await handshake(page);
+		const signaling = page.fakes.signaling();
+		page.fakes.link().ended('timeout');
+		const sent = signaling.sent.length;
+		signaling.frame({ type: 'signal', from: 'host', data: page.host.hello() });
+		await idle();
+		expect(signaling.sent.length).toBe(sent);
+		expect(view(page).screen).toBe('problem');
+	});
+
+	it('rejoins the room it stayed in on Try again, which makes the host start a new handshake', async () => {
+		const page = await sendPage();
+		await pressSend(page);
+		await handshake(page);
+		const signaling = page.fakes.signaling();
+		page.fakes.link().ended('ice-failed');
+
+		page.actions.retry();
+		expect(signaling.rejoins).toBe(1);
+		expect(page.fakes.signalings).toHaveLength(1);
+		expect(phase(page)).toBe('connecting');
+		signaling.joined();
+		const session = await handshake(page);
+		openLink(page, session);
+		await until(() => phase(page) === 'delivered', 'delivery');
+		// The room it kept is the transfer's now: nothing lets it go.
+		await vi.advanceTimersByTimeAsync(CANT_CONNECT_STAY_MS);
+		expect(signaling.done).toBe(false);
+	});
+
+	it('joins afresh on Try again once it has let the room go', async () => {
+		const page = await sendPage();
+		await pressSend(page);
+		await handshake(page);
+		page.fakes.link().ended('timeout');
+		await vi.advanceTimersByTimeAsync(CANT_CONNECT_STAY_MS);
+		page.actions.retry();
+		await until(() => page.fakes.signalings.length === 2, 'the new join');
+		expect(page.fakes.signalings[0]!.rejoins).toBe(0);
+	});
+
+	it('lets the room go on Choose files again', async () => {
+		const page = await sendPage();
+		await pressSend(page);
+		await handshake(page);
+		const signaling = page.fakes.signaling();
+		page.fakes.link().ended('ice-failed');
+		page.actions.sendMore();
+		expect(signaling.done).toBe(true);
+		expect(view(page)).toMatchObject({ screen: 'pick', files: [{ name: 'a.bin' }] });
+
+		// Sending them again joins afresh.
+		page.actions.send();
+		await until(() => page.fakes.signalings.length === 2, 'the new join');
+	});
+
+	it('still leaves the room for every other problem', async () => {
+		const page = await sendPage();
+		await pressSend(page);
+		await handshake(page);
+		const signaling = page.fakes.signaling();
+		page.fakes.link().ended('too-small');
+		expect(view(page)).toMatchObject({ screen: 'problem', problem: { kind: 'unsupported' } });
+		expect(signaling.done).toBe(true);
 	});
 });
 

@@ -325,4 +325,30 @@ describe('the receive page and a sender that leaves', () => {
 		page.fakes.link().ended('timeout');
 		expect(session(page).notice).toEqual({ kind: 'cant-connect' });
 	});
+
+	it('keeps saying so when a sender that gave up and stayed leaves later', async () => {
+		const page = await receivePage();
+		const signaling = page.fakes.signaling();
+		signaling.frame({ type: 'peer-joined', peer: 'peerAAAA', returning: false });
+		await answer(page, 'peerAAAA');
+		page.fakes.link().ended('timeout');
+		signaling.frame({ type: 'peer-left', peer: 'peerAAAA' });
+		expect(session(page)).toMatchObject({ phase: 'waiting', notice: { kind: 'cant-connect' } });
+	});
+
+	it('starts a new handshake when a sender that couldn’t connect tries again', async () => {
+		const page = await receivePage();
+		const signaling = page.fakes.signaling();
+		signaling.frame({ type: 'peer-joined', peer: 'peerAAAA', returning: false });
+		await answer(page, 'peerAAAA');
+		page.fakes.link().ended('timeout');
+
+		// Try again rejoins with the same token: the Room says it's the same page, which has no channel.
+		signaling.frame({ type: 'peer-left', peer: 'peerAAAA' });
+		signaling.frame({ type: 'peer-joined', peer: 'peerBBBB', returning: true });
+		expect(hellos(page, 'peerBBBB')).toHaveLength(1);
+		await answer(page, 'peerBBBB');
+		page.fakes.link().opened(createTransportPair().b);
+		expect(session(page)).toMatchObject({ notice: null });
+	});
 });

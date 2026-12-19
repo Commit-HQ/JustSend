@@ -20,6 +20,16 @@ export const ANSWER_TIMEOUT_MS = 25_000;
  */
 export const ROOM_HOST_GRACE_MS = 5 * 60_000;
 
+/**
+ * How long a sender that couldn't connect stays in the room before it lets its socket go, unless Try again
+ * or Choose files again comes first. The host has its own connect timer, which started before the
+ * sender's (on the init, not the accept) but can still have up to CONNECT_TIMEOUT_MS to run when ICE
+ * failed early on the sender's side. If the sender left first, the host would take it for one that closed
+ * its tab, and say nothing. A minute leaves room for slow or throttled timers, and a page left open on
+ * its problem screen doesn't keep a socket (and its reconnections) any longer than that.
+ */
+export const CANT_CONNECT_STAY_MS = 60_000;
+
 /** A connection that stays `disconnected` this long is dead, not just hiccuping. */
 export const DISCONNECTED_GRACE_MS = 10_000;
 
