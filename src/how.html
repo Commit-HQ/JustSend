@@ -83,8 +83,10 @@
 					</figure>
 					<p>
 						Of the link, the server only ever sees a room id, which both browsers derive from the
-						pin and the secret. That’s enough for the two browsers to find each other, and the pin
-						and the secret can’t be worked out from it.
+						pin and the secret. That’s enough for the two browsers to find each other, and the
+						secret can’t be worked out from it. The pin isn’t secret: the server passes your
+						browser’s public key along, and could fingerprint it too. It only helps the sender check
+						that key.
 					</p>
 				</section>
 
