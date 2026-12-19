@@ -196,12 +196,14 @@ export class FolderSink implements Sink {
 	}
 
 	#sessionFolder(): Promise<FileSystemDirectoryHandle> {
-		this.#session ??= this.#createSessionFolder();
+		if (this.#session) return this.#session;
+		const session = this.#createSessionFolder();
+		this.#session = session;
 		// If it failed (permission, a full disk), the next file tries again.
-		this.#session.catch(() => {
-			this.#session = null;
+		session.catch(() => {
+			if (this.#session === session) this.#session = null;
 		});
-		return this.#session;
+		return session;
 	}
 
 	async #createSessionFolder(): Promise<FileSystemDirectoryHandle> {
