@@ -289,8 +289,8 @@ export class SendController {
 	#signalingEnded(end: SignalingEnd): void {
 		this.#signaling = null;
 		this.#answerTimer.clear();
-		this.#stayTimer.clear();
-		if (this.#screen !== 'transfer') return;
+		// The seat kept after "can't connect" ended early: the page is out of the room, as when it lets go.
+		if (this.#screen !== 'transfer') return this.#leaveRoom();
 		const snapshot = this.#session?.snapshot() ?? null;
 		// After "Delivered", a room that ends isn't a problem yet: the next Send finds out.
 		if (snapshot?.phase === 'done') return this.#render();
@@ -334,7 +334,9 @@ export class SendController {
 		// replayed hello passes the pin check, and must not be able to interrupt a transfer.
 		if (!this.#peerLink?.open) {
 			this.#retireLink();
-			this.#connection = this.#recovery ? 'reconnecting' : 'connecting';
+			// Still reconnecting if the connection given up was itself replacing one that was open.
+			if (this.#recovery) this.#connection = 'reconnecting';
+			else if (this.#connection !== 'reconnecting') this.#connection = 'connecting';
 			this.#render();
 		}
 		let init: string;

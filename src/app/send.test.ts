@@ -261,6 +261,24 @@ describe('the send page, when it can’t connect', () => {
 		expect(signaling.done).toBe(false);
 	});
 
+	it('starts clean on Try again when the room it stayed in has ended meanwhile', async () => {
+		const page = await sendPage();
+		await pressSend(page);
+		await handshake(page);
+		const signaling = page.fakes.signaling();
+		page.fakes.link().ended('ice-failed');
+		// The kept socket drops, can't get back, and the client gives up before the stay is over.
+		signaling.emit({ type: 'down' });
+		signaling.emit({ type: 'retrying', health: 'ok' });
+		signaling.emit({ type: 'ended', end: { kind: 'unavailable', health: 'failed' } });
+
+		page.actions.retry();
+		expect(phase(page)).toBe('connecting');
+		// No word about a socket that no longer exists: the new join says how the Room is.
+		expect(notice(page)).toBeNull();
+		await until(() => page.fakes.signalings.length === 2, 'the new join');
+	});
+
 	it('joins afresh on Try again once it has let the room go', async () => {
 		const page = await sendPage();
 		await pressSend(page);
@@ -407,6 +425,30 @@ describe('the send page, with a working connection', () => {
 		await handshake(page);
 		expect(first.closed).toBe(true);
 		expect(page.fakes.links).toHaveLength(2);
+	});
+
+	it('stays reconnecting when the host says hello again before the replacement opens', async () => {
+		const page = await sendPage();
+		page.actions.addFiles([new File([new Uint8Array(10_000_000)], 'big.bin')]);
+		page.actions.send();
+		await until(() => page.fakes.signalings.length === 1, 'the join');
+		const signaling = page.fakes.signaling();
+		signaling.joined();
+		await handshake(page);
+		page.fakes.link().opened(createTransportPair().a);
+		expect(phase(page)).toBe('sending');
+
+		// A new handshake replaces the open connection: the files pause, as after a drop.
+		await handshake(page);
+		expect(phase(page)).toBe('reconnecting');
+
+		// The host tries again before that connection opens (its side timed out first).
+		const before = signaling.sent.length;
+		signaling.frame({ type: 'signal', from: 'host', data: page.host.hello() });
+		await until(() => signaling.sent.length > before, 'the init');
+		expect(phase(page)).toBe('reconnecting');
+		await handshake(page);
+		expect(phase(page)).toBe('reconnecting');
 	});
 });
 
