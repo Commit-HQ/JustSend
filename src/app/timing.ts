@@ -7,6 +7,19 @@
  */
 export const CONNECT_TIMEOUT_MS = 25_000;
 
+/**
+ * Once the sender is in the room with the host, the host's hello and accept must come within this. A page
+ * that is in the room but silent (a closed laptop, a frozen tab) gets one rejoin, then the sender is told
+ * the recipient's page isn't answering.
+ */
+export const ANSWER_TIMEOUT_MS = 25_000;
+
+/**
+ * The Room's grace period for a host whose socket dropped (docs/signaling.md#limits). Signaling gone for
+ * longer than this means the room has ended or may have: senders were told so, and anyone may claim it.
+ */
+export const ROOM_HOST_GRACE_MS = 5 * 60_000;
+
 /** A connection that stays `disconnected` this long is dead, not just hiccuping. */
 export const DISCONNECTED_GRACE_MS = 10_000;
 

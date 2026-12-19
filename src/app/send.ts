@@ -2,9 +2,11 @@
 // pages). Then it joins the Room, answers the host's handshake, opens the direct connection as the offerer,
 // and hands the data channel to one SenderSession.
 //
-// The sender is passive: a new hello from the host always wins. When its connection dies while files are
-// moving, it waits briefly for the host's fresh hello and otherwise rejoins the room, which makes the host
-// start over (docs/architecture.md).
+// The sender is passive: a new hello from the host always wins, once the handshake it starts has proved
+// itself with the host's accept. When its connection dies while files are moving, it waits briefly for the
+// host's fresh hello and otherwise rejoins the room, which makes the host start over. A direct connection
+// that is open never depends on the Room: losing the Room only matters once that connection is gone
+// (docs/architecture.md).
 
 import {
 	isCoreError,
@@ -18,22 +20,14 @@ import {
 	type LinkParts,
 	type SessionEvent
 } from '../core';
-import {
-	checkHealth,
-	newToken,
-	PeerLink,
-	roomUrl,
-	SignalingClient,
-	type DataChannelTransport,
-	type LinkEnd,
-	type SignalingEnd,
-	type SignalingEvent
-} from '../net';
+import { newToken, type LinkEnd, type SignalingEnd, type SignalingEvent } from '../net';
+import type { Transport } from '../core';
 import type { Mounted, Problem, SendActions, SendView } from '../ui/view';
-import { backoffDelay, LINK_BACKOFF, SOCKET_BACKOFF } from './backoff';
-import { createPageGuard, type PageGuard } from './guard';
+import { backoffDelay, LINK_BACKOFF } from './backoff';
+import { browserPageDeps, type Link, type PageDeps, type Signaling } from './deps';
 import {
 	CONNECTION_LOST,
+	isConnectionNotice,
 	problemForFailure,
 	senderCanRetry,
 	senderProblemForEnd
@@ -50,6 +44,7 @@ import {
 import { fileSource } from './source';
 import { SpeedMeter } from './speed';
 import {
+	ANSWER_TIMEOUT_MS,
 	CONNECT_TIMEOUT_MS,
 	DISCONNECTED_GRACE_MS,
 	RECOVERY_LIMIT_MS,
@@ -69,14 +64,14 @@ const DRAIN_LIMIT_MS = 15_000;
 
 /** Wires the send page to the real thing. Fills in `actions`, which the page already calls. */
 export function startSend(ui: Mounted<SendView>, actions: SendActions): void {
-	const controller = new SendController(ui, createPageGuard());
+	const controller = new SendController(ui, browserPageDeps());
 	Object.assign(actions, controller.actions);
 	void controller.init();
 }
 
-class SendController {
+export class SendController {
 	readonly #ui: Mounted<SendView>;
-	readonly #guard: PageGuard;
+	readonly #deps: PageDeps;
 	/** One per page, not per connection: it lets this page take its own seat back (docs/signaling.md). */
 	readonly #token = newToken();
 
@@ -88,17 +83,29 @@ class SendController {
 	#handshake: SenderHandshake | null = null;
 
 	#picked: PickedFile[] = [];
+	/** Files of the last pick that didn't fit in the transfer, for the hint. */
+	#notAdded = 0;
 	#nextId = 0;
 	/** The current batch's files, in manifest order. */
 	#batch: PickedFile[] = [];
 	#session: SenderSession | null = null;
 	#sessionFailed = false;
 
-	#signaling: SignalingClient | null = null;
+	#signaling: Signaling | null = null;
 	#iceServers: RTCIceServer[] = [];
 	#hostPresent = true;
-	#peerLink: PeerLink | null = null;
+	#peerLink: Link | null = null;
 	#connection: Connection = 'idle';
+	/** Offline, or the Room can't be reached: shown while the transfer goes on. */
+	#notice: Problem | null = null;
+	/**
+	 * The Room ended for this page while a direct connection was carrying files. The transfer goes on over
+	 * it; this is shown if the connection goes too, since there is then no way back in.
+	 */
+	#roomGone: Problem | null = null;
+	/** The host's answer is overdue (ANSWER_TIMEOUT_MS), and how often that led to a rejoin. */
+	#answerTimer: ReturnType<typeof setTimeout> | null = null;
+	#answerRejoins = 0;
 	/** This send has had a working connection; failures after it are drops, not "can't connect". */
 	#everConnected = false;
 	#reported = new Set<'ice-ok' | 'ice-failed'>();
@@ -109,9 +116,9 @@ class SendController {
 	#speed = new SpeedMeter();
 	#ticker: ReturnType<typeof setInterval> | null = null;
 
-	constructor(ui: Mounted<SendView>, guard: PageGuard) {
+	constructor(ui: Mounted<SendView>, deps: PageDeps) {
 		this.#ui = ui;
-		this.#guard = guard;
+		this.#deps = deps;
 	}
 
 	readonly actions: SendActions = {
@@ -124,7 +131,7 @@ class SendController {
 	};
 
 	async init(): Promise<void> {
-		const parsed = parseLinkFragment(location.hash);
+		const parsed = parseLinkFragment(this.#deps.location.hash);
 		if (!parsed.ok) return this.#showProblem({ kind: 'link-invalid' });
 		if (typeof RTCPeerConnection !== 'function') {
 			return this.#showProblem({ kind: 'unsupported', what: 'webrtc' });
@@ -140,9 +147,11 @@ class SendController {
 
 	#addFiles(files: File[]): void {
 		if (this.#screen !== 'pick') return;
+		this.#notAdded = 0;
 		for (const file of files) {
-			if (this.#picked.length >= MAX_FILES) break;
-			this.#picked.push({ id: `f${this.#nextId++}`, name: file.name, size: file.size, file });
+			// Past the protocol's limit, files are counted rather than silently dropped.
+			if (this.#picked.length >= MAX_FILES) this.#notAdded++;
+			else this.#picked.push({ id: `f${this.#nextId++}`, name: file.name, size: file.size, file });
 		}
 		this.#render();
 	}
@@ -150,6 +159,7 @@ class SendController {
 	#removeFile(id: string): void {
 		if (this.#screen !== 'pick') return;
 		this.#picked = this.#picked.filter((file) => file.id !== id);
+		this.#notAdded = 0;
 		this.#render();
 	}
 
@@ -173,10 +183,13 @@ class SendController {
 		}
 		this.#batch = batch;
 		this.#picked = [];
+		this.#notAdded = 0;
 		this.#screen = 'transfer';
+		this.#answerRejoins = 0;
 		this.#speed.reset();
 		this.#startTicker();
 		this.#connect();
+		this.#syncAnswerTimer();
 		this.#render();
 	}
 
@@ -203,17 +216,14 @@ class SendController {
 
 	async #join(): Promise<void> {
 		const roomId = await this.#roomId;
-		if (!roomId || this.#screen !== 'transfer') return;
+		if (!roomId || this.#screen !== 'transfer' || (this.#signaling && !this.#signaling.done)) {
+			return;
+		}
 		this.#hostPresent = true;
-		const signaling: SignalingClient = new SignalingClient(
-			{
-				url: roomUrl(location, roomId, 'sender'),
-				role: 'sender',
-				token: this.#token,
-				createSocket: (url) => new WebSocket(url),
-				checkHealth: () => checkHealth(),
-				retryDelay: (attempt) => backoffDelay(attempt, SOCKET_BACKOFF)
-			},
+		// A new seat in the room: whatever ended the last one is behind us.
+		this.#roomGone = null;
+		const signaling: Signaling = this.#deps.signaling(
+			{ roomId, role: 'sender', token: this.#token },
 			(event) => {
 				if (this.#signaling === signaling) this.#onSignaling(event);
 			}
@@ -228,6 +238,7 @@ class SendController {
 				if (event.frame.type !== 'joined') return;
 				this.#iceServers = event.frame.iceServers;
 				this.#hostPresent = event.frame.hostPresent;
+				if (isConnectionNotice(this.#notice)) this.#notice = null;
 				break;
 			case 'frame': {
 				const frame = event.frame;
@@ -241,21 +252,42 @@ class SendController {
 				break;
 			}
 			case 'down':
+				// Reconnecting already; the hello can't come meanwhile, so the wait for it pauses.
+				break;
 			case 'retrying':
-				return;
+				// A direct connection that is open carries on without the Room; without one, being offline is
+				// the likelier cause, and the person can do something about it.
+				this.#notice =
+					event.health === 'offline' && !this.#peerLink?.open
+						? { kind: 'offline' }
+						: { kind: 'server-unreachable' };
+				break;
 			case 'ended':
 				return this.#signalingEnded(event.end);
 		}
+		this.#syncAnswerTimer();
 		this.#render();
 	}
 
 	#signalingEnded(end: SignalingEnd): void {
 		this.#signaling = null;
+		this.#clearTimer('answer');
 		if (this.#screen !== 'transfer') return;
 		const snapshot = this.#session?.snapshot() ?? null;
 		// After "Delivered", a room that ends isn't a problem yet: the next Send finds out.
 		if (snapshot?.phase === 'done') return this.#render();
-		this.#showProblem(senderProblemForEnd(end));
+		const problem = senderProblemForEnd(end);
+		if (this.#peerLink?.open) {
+			// The files go over the direct connection, which doesn't need the Room. The problem waits until
+			// that connection goes too. A host that stopped or a link that ended is heard over the channel
+			// or shown then; only an unreachable Room is worth a word now.
+			this.#roomGone = problem;
+			if (['busy-today', 'server-unreachable', 'offline', 'failed'].includes(problem.kind)) {
+				this.#notice = { kind: 'server-unreachable' };
+			}
+			return this.#render();
+		}
+		this.#showProblem(problem);
 	}
 
 	#onHostSignal(data: string): void {
@@ -277,18 +309,24 @@ class SendController {
 	async #onHello(data: string): Promise<void> {
 		const handshake = this.#handshake;
 		if (!handshake || this.#screen === 'problem' || !this.#session) return;
-		// A new hello always wins: whatever connection or handshake there was is abandoned.
 		this.#clearTimer('rejoin');
 		this.#clearTimer('attempt');
-		this.#retireLink();
-		this.#connection = this.#recovery ? 'reconnecting' : 'connecting';
-		this.#render();
+		// A new hello wins over a handshake still under way, and over a connection that never opened. An
+		// open one stays until the new handshake's accept proves the hello was the host's own and fresh: a
+		// replayed hello passes the pin check, and must not be able to interrupt a transfer.
+		if (!this.#peerLink?.open) {
+			this.#retireLink();
+			this.#connection = this.#recovery ? 'reconnecting' : 'connecting';
+			this.#render();
+		}
 		let init: string;
 		try {
 			init = await handshake.receiveHello(data);
 		} catch (error) {
-			// The key in the room isn't the link's. A stale hello (a newer one came) is just ignored.
-			if (isCoreError(error) && error.code === 'pin-mismatch') {
+			// The key in the room isn't the link's: someone else holds the room. A connection already open was
+			// made with the link's own key, so it carries on; without one, there is no way to reach the host.
+			// A stale hello (a newer one came) is just ignored.
+			if (isCoreError(error) && error.code === 'pin-mismatch' && !this.#peerLink?.open) {
 				this.#showProblem(problemForFailure('pin-mismatch'));
 			}
 			return;
@@ -313,8 +351,16 @@ class SendController {
 	}
 
 	#createLink(established: EstablishedSession): void {
+		// The accept proved the handshake: now the old connection, if any, gives way.
 		this.#retireLink();
-		const link: PeerLink = new PeerLink({
+		this.#clearTimer('answer');
+		this.#answerRejoins = 0;
+		// Replacing a connection that was open pauses the files as a drop does.
+		this.#connection =
+			this.#recovery || this.#connection === 'open' || this.#connection === 'reconnecting'
+				? 'reconnecting'
+				: 'connecting';
+		const link: Link = this.#deps.peerLink({
 			role: 'offerer',
 			iceServers: this.#iceServers,
 			signal: established.signal,
@@ -325,13 +371,10 @@ class SendController {
 			onEnd: (reason, wasOpen) => this.#linkEnded(link, reason, wasOpen)
 		});
 		this.#peerLink = link;
+		this.#render();
 	}
 
-	#linkOpened(
-		link: PeerLink,
-		transport: DataChannelTransport,
-		established: EstablishedSession
-	): void {
+	#linkOpened(link: Link, transport: Transport, established: EstablishedSession): void {
 		const session = this.#session;
 		if (this.#peerLink !== link || !session) return;
 		// Every attachment uses this handshake's fresh keys; core refuses reused ones. Attaching resumes an
@@ -350,16 +393,21 @@ class SendController {
 			this.#everConnected = true;
 			this.#report('ice-ok');
 		}
+		if (isConnectionNotice(this.#notice)) this.#notice = null;
 		this.#endRecovery();
 		this.#render();
 	}
 
-	#linkEnded(link: PeerLink, reason: LinkEnd, _wasOpen: boolean): void {
+	#linkEnded(link: Link, reason: LinkEnd, _wasOpen: boolean): void {
 		if (this.#peerLink !== link) return;
 		this.#peerLink = null;
 		this.#session?.detach();
 		if (this.#screen === 'problem' || this.#sessionFailed) return;
 		if (reason === 'too-small') return this.#showProblem({ kind: 'unsupported', what: 'webrtc' });
+		// The Room had already ended for this page: with the connection gone too, there is no way back.
+		if (this.#roomGone && isSending(this.#session?.snapshot() ?? null)) {
+			return this.#showProblem(this.#roomGone);
+		}
 		if (!this.#everConnected && this.#screen === 'transfer') {
 			// The first connection of this send never came up: the networks can't reach each other.
 			this.#report('ice-failed');
@@ -374,6 +422,7 @@ class SendController {
 			// Nothing moving: the next Send reconnects.
 			this.#connection = 'idle';
 		}
+		this.#syncAnswerTimer();
 		this.#render();
 	}
 
@@ -431,6 +480,40 @@ class SendController {
 		this.#session?.detach();
 	}
 
+	// --- Waiting for the host's answer ---
+
+	/**
+	 * Runs the answer timer exactly while a first connection waits on the host: in the room, the host's
+	 * socket there too, files to send, and no handshake accepted yet. Recovery has timers of its own, and a
+	 * socket that is down or a host that is away pause the wait, since no answer could come meanwhile.
+	 */
+	#syncAnswerTimer(): void {
+		const waiting =
+			this.#screen === 'transfer' &&
+			!this.#peerLink &&
+			!this.#recovery &&
+			this.#hostPresent &&
+			this.#signaling?.ready === true &&
+			isSending(this.#session?.snapshot() ?? null);
+		if (!waiting) return this.#clearTimer('answer');
+		if (this.#answerTimer !== null) return;
+		this.#answerTimer = setTimeout(() => {
+			this.#answerTimer = null;
+			this.#noAnswer();
+		}, ANSWER_TIMEOUT_MS);
+	}
+
+	/** The host's page is in the room but silent. Rejoining makes it start over, once; then say so. */
+	#noAnswer(): void {
+		const signaling = this.#signaling;
+		if (this.#answerRejoins < 1 && signaling && !signaling.done) {
+			this.#answerRejoins++;
+			signaling.rejoin();
+			return this.#syncAnswerTimer();
+		}
+		this.#showProblem({ kind: 'not-answering' });
+	}
+
 	// --- The transfer ---
 
 	#onSession(event: SessionEvent): void {
@@ -477,6 +560,7 @@ class SendController {
 	}
 
 	#sendMore(): void {
+		this.#notAdded = 0;
 		if (this.#screen === 'transfer' && this.#session?.snapshot().phase === 'done') {
 			// The connection stays: the next batch goes over it.
 			this.#picked = [];
@@ -494,6 +578,8 @@ class SendController {
 		if (this.#screen !== 'problem' || !this.#canRetry) return;
 		const session = this.#session;
 		this.#everConnected = false;
+		this.#answerRejoins = 0;
+		this.#notice = null;
 		this.#screen = 'transfer';
 		if (session && !this.#sessionFailed && isSending(session.snapshot())) {
 			// The batch never got going (can't connect, busy): it continues on the next connection.
@@ -515,6 +601,7 @@ class SendController {
 		this.#speed.reset();
 		this.#startTicker();
 		this.#connect();
+		this.#syncAnswerTimer();
 		this.#render();
 	}
 
@@ -529,11 +616,14 @@ class SendController {
 		this.#canRetry = senderCanRetry(problem);
 		this.#screen = 'problem';
 		this.#endRecovery();
+		this.#clearTimer('answer');
 		this.#retireLink();
 		const signaling = this.#signaling;
 		this.#signaling = null;
 		signaling?.close();
 		this.#connection = 'idle';
+		this.#notice = null;
+		this.#roomGone = null;
 		this.#render();
 	}
 
@@ -549,11 +639,11 @@ class SendController {
 			this.#screen === 'transfer' &&
 			sendPhase({ snapshot, connection: this.#connection, hostPresent: this.#hostPresent }) !==
 				'delivered';
-		this.#guard.setOpen(transferring);
-		this.#guard.setBusy(transferring);
+		this.#deps.guard.setOpen(transferring);
+		this.#deps.guard.setBusy(transferring);
 		switch (this.#screen) {
 			case 'pick':
-				this.#ui.update(pickView(this.#picked));
+				this.#ui.update(pickView(this.#picked, this.#notAdded));
 				return;
 			case 'transfer':
 				this.#ui.update(
@@ -562,7 +652,8 @@ class SendController {
 						snapshot,
 						connection: this.#connection,
 						hostPresent: this.#hostPresent,
-						bytesPerSecond: this.#speed.bytesPerSecond()
+						bytesPerSecond: this.#speed.bytesPerSecond(),
+						notice: this.#notice
 					})
 				);
 				return;
@@ -572,16 +663,19 @@ class SendController {
 		}
 	}
 
-	#clearTimer(which: 'rejoin' | 'attempt' | 'deadline'): void {
+	#clearTimer(which: 'rejoin' | 'attempt' | 'deadline' | 'answer'): void {
 		const timer =
 			which === 'rejoin'
 				? this.#rejoinTimer
 				: which === 'attempt'
 					? this.#attemptTimer
-					: this.#deadline;
+					: which === 'deadline'
+						? this.#deadline
+						: this.#answerTimer;
 		if (timer !== null) clearTimeout(timer);
 		if (which === 'rejoin') this.#rejoinTimer = null;
 		else if (which === 'attempt') this.#attemptTimer = null;
-		else this.#deadline = null;
+		else if (which === 'deadline') this.#deadline = null;
+		else this.#answerTimer = null;
 	}
 }

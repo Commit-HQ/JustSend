@@ -109,6 +109,14 @@ export function mountReceive(actions: ReceiveActions): Mounted<ReceiveView> {
 		spoken = key;
 		announce(message);
 	};
+	// Notices are tracked apart: sharing the key above, the status and the notice would take turns being
+	// "new" and both be spoken again at every redraw.
+	let noticeSpoken = '';
+	const sayNotice = (key: string, message: string) => {
+		if (key === noticeSpoken) return;
+		noticeSpoken = key;
+		if (message) announce(message);
+	};
 	let initial = true;
 
 	function renderStart(view: Extract<ReceiveView, { screen: 'start' }>) {
@@ -187,8 +195,10 @@ export function mountReceive(actions: ReceiveActions): Mounted<ReceiveView> {
 						: ['Waiting']
 		);
 		say(`session:${view.phase}`, `${message.title}. ${message.body}`);
-		if (view.notice)
-			say(`notice:${view.notice.kind}`, problemMessage(view.notice, 'receive', 'notice').title);
+		sayNotice(
+			view.notice?.kind ?? '',
+			view.notice ? problemMessage(view.notice, 'receive', 'notice').title : ''
+		);
 	}
 
 	function endedButtons(reason: Problem): HTMLButtonElement[] {
@@ -207,6 +217,7 @@ export function mountReceive(actions: ReceiveActions): Mounted<ReceiveView> {
 		switch (reason.kind) {
 			case 'offline':
 			case 'busy-today':
+			case 'server-unreachable':
 				return [retry];
 			case 'failed':
 				return [retry, fresh('secondary')];

@@ -8,7 +8,7 @@ import { h, ref, setHidden, setText } from './dom';
 import { FilesPanel } from './files-panel';
 import { percent } from './format';
 import { hydrateIcons } from './icons';
-import { isConnectionProblem, problemMessage, sendStatus } from './messages';
+import { isConnectionProblem, notAddedHint, problemMessage, sendStatus } from './messages';
 import { batched, setTitle, showScreen } from './screens';
 import type { Mounted, SendActions, SendPhase, SendView } from './view';
 
@@ -138,6 +138,9 @@ export function mountSend(actions: SendActions): Mounted<SendView> {
 	ref(root, 'transferActions').append(stop.element, sendMore);
 	const transferFiles = new FilesPanel();
 	ref(root, 'transferFiles').append(transferFiles.element);
+	const notice = ref(root, 'notice');
+	const noticeTitle = ref(root, 'noticeTitle');
+	const noticeBody = ref(root, 'noticeBody');
 
 	// Problem.
 	const problemBeam = createBeam('Recipient', 'out');
@@ -170,6 +173,14 @@ export function mountSend(actions: SendActions): Mounted<SendView> {
 		spoken = key;
 		if (message) announce(message);
 	};
+	// Notices are tracked apart: sharing the key above, the status and the notice would take turns being
+	// "new" and both be spoken again at every redraw.
+	let noticeSpoken = '';
+	const sayNotice = (key: string, message: string) => {
+		if (key === noticeSpoken) return;
+		noticeSpoken = key;
+		if (message) announce(message);
+	};
 	let initial = true;
 
 	function renderPick(view: Extract<SendView, { screen: 'pick' }>) {
@@ -189,6 +200,8 @@ export function mountSend(actions: SendActions): Mounted<SendView> {
 		setHidden(pickFiles.element, count === 0);
 		setHidden(sendBar, count === 0);
 		setText(sendLabel, count === 1 ? 'Send 1 file' : `Send ${count} files`);
+		// Only when this pick went over: the hint about folders, from the drop, stays otherwise.
+		if (view.notAdded) showHint(notAddedHint(view.notAdded.count, view.notAdded.max));
 		setTitle(['Send files']);
 		say('pick', '');
 	}
@@ -206,6 +219,10 @@ export function mountSend(actions: SendActions): Mounted<SendView> {
 		setHidden(stop.element, view.phase === 'delivered');
 		setHidden(sendMore, view.phase !== 'delivered');
 		if (view.phase === 'delivered') stop.reset();
+		setHidden(notice, view.notice === null);
+		const noticeMessage = view.notice ? problemMessage(view.notice, 'send', 'notice') : null;
+		setText(noticeTitle, noticeMessage?.title ?? '');
+		setText(noticeBody, noticeMessage?.body ?? '');
 		transferFiles.render({
 			files: view.files,
 			mode: 'send',
@@ -220,6 +237,7 @@ export function mountSend(actions: SendActions): Mounted<SendView> {
 					: [message.title]
 		);
 		say(`transfer:${view.phase}`, `${message.title}. ${message.body}`);
+		sayNotice(view.notice?.kind ?? '', noticeMessage?.title ?? '');
 	}
 
 	function renderProblem(view: Extract<SendView, { screen: 'problem' }>) {

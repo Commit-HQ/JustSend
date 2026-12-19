@@ -35,6 +35,13 @@ export type Problem =
 	/** The free daily capacity is used up. It resets at 00:00 UTC, shown in local time. */
 	| { kind: 'busy-today'; resetsAt: number }
 	| { kind: 'offline' }
+	/**
+	 * The signaling server doesn't answer right now, though this browser is online: busy or briefly down.
+	 * A direct connection that is already open doesn't need it and carries on.
+	 */
+	| { kind: 'server-unreachable' }
+	/** Send page: the host's page is in the room but doesn't answer, as when it's asleep or frozen. */
+	| { kind: 'not-answering' }
 	| { kind: 'expired' }
 	/** Send page: the link is incomplete or malformed. */
 	| { kind: 'link-invalid' }
@@ -100,12 +107,16 @@ export type SendView =
 			totalBytes: number;
 			/** No more files can be added to this transfer. */
 			limitReached: boolean;
+			/** Files just picked that weren't added because the transfer was full, and the most it takes. */
+			notAdded: { count: number; max: number } | null;
 	  }
 	| {
 			screen: 'transfer';
 			phase: SendPhase;
 			files: FileRow[];
 			stats: TransferStats;
+			/** Shown inline while the transfer goes on, for example offline. */
+			notice: Problem | null;
 	  }
 	| {
 			screen: 'problem';

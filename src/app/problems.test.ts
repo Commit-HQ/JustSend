@@ -23,7 +23,7 @@ describe('the sender’s problems from the Room', () => {
 		[error('expired'), { kind: 'expired' }],
 		[error('host-gone'), { kind: 'link-ended' }],
 		[error('capacity'), { kind: 'busy-today', resetsAt: MIDNIGHT }],
-		[error('rate-limited'), { kind: 'busy-today', resetsAt: MIDNIGHT }],
+		[error('rate-limited'), { kind: 'server-unreachable' }],
 		[closed(4000), { kind: 'stopped', by: 'them' }],
 		[closed(4002), { kind: 'link-ended' }],
 		[closed(4003), { kind: 'expired' }],
@@ -57,6 +57,7 @@ describe('the host’s problems from the Room', () => {
 			kind: 'busy-today',
 			resetsAt: MIDNIGHT
 		});
+		expect(hostProblemForEnd(error('rate-limited'), NOW)).toEqual({ kind: 'server-unreachable' });
 		expect(hostProblemForEnd(error('host-gone'), NOW).kind).toBe('failed');
 		expect(hostProblemForEnd(error('room-taken'), NOW).kind).toBe('failed');
 		expect(hostProblemForEnd(closed(4000), NOW)).toEqual({ kind: 'stopped', by: 'you' });
@@ -93,6 +94,8 @@ describe('what can be retried', () => {
 			{ kind: 'cant-connect' },
 			{ kind: 'busy-today', resetsAt: MIDNIGHT },
 			{ kind: 'offline' },
+			{ kind: 'server-unreachable' },
+			{ kind: 'not-answering' },
 			{ kind: 'link-busy' },
 			{ kind: 'storage-full' },
 			{ kind: 'permission-lost' },
@@ -113,6 +116,7 @@ describe('what can be retried', () => {
 	it('knows which notices a working connection makes obsolete', () => {
 		expect(isConnectionNotice({ kind: 'cant-connect' })).toBe(true);
 		expect(isConnectionNotice({ kind: 'offline' })).toBe(true);
+		expect(isConnectionNotice({ kind: 'server-unreachable' })).toBe(true);
 		expect(isConnectionNotice({ kind: 'failed', detail: CONNECTION_LOST })).toBe(true);
 		expect(isConnectionNotice({ kind: 'failed', detail: 'io' })).toBe(false);
 		expect(isConnectionNotice({ kind: 'permission-lost' })).toBe(false);

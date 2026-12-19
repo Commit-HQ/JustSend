@@ -21,6 +21,8 @@ export interface TransferState {
 	/** The host's socket is in the room. */
 	hostPresent: boolean;
 	bytesPerSecond: number | null;
+	/** Something the person should know while the transfer goes on, such as being offline. */
+	notice: Problem | null;
 }
 
 const RUNNING: readonly SenderPhase[] = ['announcing', 'sending', 'finishing'];
@@ -29,7 +31,8 @@ export function isSending(snapshot: SenderSnapshot | null): boolean {
 	return snapshot !== null && RUNNING.includes(snapshot.phase);
 }
 
-export function pickView(picked: readonly Picked[]): SendView {
+/** `notAdded`: how many files of the last pick didn't fit in the transfer. */
+export function pickView(picked: readonly Picked[], notAdded = 0): SendView {
 	return {
 		screen: 'pick',
 		files: picked.map((file) => ({
@@ -40,7 +43,8 @@ export function pickView(picked: readonly Picked[]): SendView {
 			state: 'queued'
 		})),
 		totalBytes: picked.reduce((sum, file) => sum + file.size, 0),
-		limitReached: picked.length >= MAX_FILES
+		limitReached: picked.length >= MAX_FILES,
+		notAdded: notAdded > 0 ? { count: notAdded, max: MAX_FILES } : null
 	};
 }
 
@@ -69,7 +73,9 @@ export function sendRows(batch: readonly Picked[], snapshot: SenderSnapshot | nu
 	});
 }
 
-export function sendPhase(state: Omit<TransferState, 'batch' | 'bytesPerSecond'>): SendPhase {
+export function sendPhase(
+	state: Pick<TransferState, 'snapshot' | 'connection' | 'hostPresent'>
+): SendPhase {
 	// Delivered only on the batch-done receipt.
 	if (state.snapshot?.phase === 'done') return 'delivered';
 	if (state.connection === 'open') return 'sending';
@@ -92,7 +98,8 @@ export function transferView(state: TransferState): SendView {
 		screen: 'transfer',
 		phase: sendPhase(state),
 		files: sendRows(state.batch, state.snapshot),
-		stats
+		stats,
+		notice: state.notice
 	};
 }
 
