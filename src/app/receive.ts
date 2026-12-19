@@ -410,9 +410,15 @@ export class ReceiveController {
 					this.#notice = null;
 				}
 				this.#peer = frame.peer;
-				// Back after a blip: a live channel with the same sender carries on untouched.
-				const live = this.#link?.peer === frame.peer && this.#link.link.open;
-				if (frame.peer && !live) this.#requestHandshake();
+				const current = this.#link;
+				if (frame.peer && current?.link.open && (current.peer === frame.peer || frame.returning)) {
+					// Back after a blip: a live channel with the same sender carries on untouched. When the
+					// sender's socket dropped too and it came back first, it has a new peer id, and the Room says
+					// it is the same page (`returning`): its signals now go to and come from the new id.
+					current.peer = frame.peer;
+				} else if (frame.peer) {
+					this.#requestHandshake();
+				}
 				break;
 			}
 			case 'frame': {

@@ -237,6 +237,74 @@ describe('a sender', () => {
 		});
 	});
 
+	describe('whose socket drops along with the host’s (one network, or a deploy)', () => {
+		/** A host and a sender in the room, then both sockets gone: the host's first. */
+		async function bothDropped() {
+			const roomId = randomRoomId();
+			const hostToken = randomToken();
+			const token = randomToken();
+			const host = await Client.host(roomId, hostToken);
+			const first = await Client.sender(roomId, token);
+			await host.client.next(); // peer-joined
+			host.client.close();
+			expect(await first.client.next()).toEqual({ type: 'host-left' });
+			first.client.close();
+			// The client sees its close once the Room has handled it.
+			await first.client.closed;
+			return { roomId, hostToken, token, first };
+		}
+
+		it('is returning when the host comes back first', async () => {
+			const { roomId, hostToken, token } = await bothDropped();
+			const back = await Client.host(roomId, hostToken);
+			expect(back.claimed.peer).toBeNull();
+			expect(back.claimed).not.toHaveProperty('returning');
+			const again = await Client.sender(roomId, token);
+			expect(again.joined.hostPresent).toBe(true);
+			expect(await back.client.next()).toEqual({
+				type: 'peer-joined',
+				peer: again.joined.peerId,
+				returning: true
+			});
+		});
+
+		it('is named returning in claimed when it comes back first', async () => {
+			const { roomId, hostToken, token, first } = await bothDropped();
+			const again = await Client.sender(roomId, token);
+			expect(again.joined.hostPresent).toBe(false);
+			expect(again.joined.peerId).not.toBe(first.joined.peerId);
+			const back = await Client.host(roomId, hostToken);
+			expect(back.claimed).toMatchObject({ peer: again.joined.peerId, returning: true });
+			expect(await again.client.next()).toEqual({ type: 'host-back' });
+			// The host's signals reach the sender's new connection.
+			back.client.send({ type: 'signal', to: again.joined.peerId, data: 'candidate' });
+			expect(await again.client.next()).toEqual({
+				type: 'signal',
+				from: 'host',
+				data: 'candidate'
+			});
+		});
+
+		it('is not confused with another sender who joined while the host was away', async () => {
+			const { roomId, hostToken } = await bothDropped();
+			const other = await Client.sender(roomId);
+			const back = await Client.host(roomId, hostToken);
+			expect(back.claimed.peer).toBe(other.joined.peerId);
+			expect(back.claimed).not.toHaveProperty('returning');
+		});
+
+		it('is remembered in the row only while the host is away, in the write that says so', async () => {
+			const { roomId, hostToken } = await bothDropped();
+			const away = await row(roomId);
+			expect(away?.hostAwaySince).toEqual(expect.any(Number));
+			expect(away?.lastSender).toMatch(/^[A-Za-z0-9_-]{43}$/);
+			await Client.host(roomId, hostToken);
+			const back = await row(roomId);
+			expect(back?.hostAwaySince).toBeNull();
+			expect(back).not.toHaveProperty('lastSender');
+		});
+	});
+
 	it('that leaves is announced to the host', async () => {
 		const roomId = randomRoomId();
 		const host = await Client.host(roomId);

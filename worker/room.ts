@@ -42,8 +42,9 @@ interface Attachment {
 	reported: boolean;
 	/**
 	 * A host's: the token hash of the last sender that joined while this socket held the room, so a sender
-	 * coming back on a new connection can be told apart from a new one (`returning` in `peer-joined`).
-	 * Kept only in the attachment, which goes with the socket; never in storage.
+	 * coming back on a new connection can be told apart from a new one (`returning` in `peer-joined` and
+	 * `claimed`). It goes with the socket; only while the host is away does the room's row hold it, so it
+	 * outlives a host socket that dropped.
 	 */
 	lastSender?: string | null;
 }
@@ -208,23 +209,33 @@ export class Room extends DurableObject<Env> {
 		} else {
 			reclaim = true;
 			const older = this.active('host').filter((other) => other.ws !== socket.ws);
-			// The socket being replaced knew who sent last; the new one carries that on.
-			socket.att.lastSender = older.find((other) => other.att.lastSender)?.att.lastSender ?? null;
+			// Whoever knew who sent last hands it on: the socket being replaced, or, after a host socket that
+			// dropped, the row. Without this, a sender whose socket dropped at the same moment (one shared
+			// network, or a deploy closing every socket) would look new, and the host would drop the direct
+			// connection it still has with that sender.
+			socket.att.lastSender =
+				older.find((other) => other.att.lastSender)?.att.lastSender ?? row.lastSender ?? null;
 			for (const other of older)
 				this.close(other, CLOSE.replaced, 'replaced by a newer connection');
 			if (row.hostAwaySince !== null) {
-				row = { ...row, hostAwaySince: null };
+				// The write that was needed anyway: the host is back. The sender's hash leaves storage with it.
+				const { lastSender: _, ...back } = row;
+				row = { ...back, hostAwaySince: null };
 				this.ctx.storage.kv.put(ROW, row);
 			}
 		}
 		socket.att.state = 'active';
 		save(socket);
 		const sender = this.sender();
+		// The sender in the room is the one the host had before, back on a new connection while the host's
+		// own socket was away: its direct connection may still be open. Only when true, like in peer-joined.
+		const returning = sender !== undefined && sender.att.tokenHash === socket.att.lastSender;
 		send(socket.ws, {
 			type: 'claimed',
 			iceServers: iceServers(this.env.ICE_SERVERS),
 			expiresAt: row.expiresAt,
-			peer: sender?.att.peer ?? null
+			peer: sender?.att.peer ?? null,
+			...(returning ? { returning: true } : {})
 		});
 		// Sent on every reclaim, even if the sender never saw host-left: either way the host has a new
 		// connection and the WebRTC negotiation starts over.
@@ -312,7 +323,14 @@ export class Room extends DurableObject<Env> {
 		if (this.host(ws)) return;
 		const row = this.ctx.storage.kv.get<RoomRow>(ROW);
 		if (!row) return;
-		const away: RoomRow = { ...row, hostAwaySince: row.hostAwaySince ?? Date.now() };
+		// The last sender goes into the row with the host's absence, in the same write, for the host's next
+		// socket (see claim).
+		const lastSender = att.lastSender ?? row.lastSender;
+		const away: RoomRow = {
+			...row,
+			hostAwaySince: row.hostAwaySince ?? Date.now(),
+			...(lastSender ? { lastSender } : {})
+		};
 		const sender = this.sender(ws);
 		if (sender) send(sender.ws, { type: 'host-left' });
 		// Both writes can fail on a day the rows written are used up. Either way an alarm stays set (the

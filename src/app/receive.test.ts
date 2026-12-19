@@ -115,6 +115,52 @@ describe('the receive page and a returning sender', () => {
 		expect(link.received).toEqual([sealed]);
 	});
 
+	it('keeps the open channel when both sockets dropped and the sender came back first', async () => {
+		const page = await receivePage();
+		await connectedSender(page, 'peerAAAA');
+		const signaling = page.fakes.signaling();
+		const link = page.fakes.link();
+		signaling.frame({ type: 'peer-left', peer: 'peerAAAA' });
+		signaling.emit({ type: 'down' });
+		const before = signaling.sent.length;
+
+		// Back in the room, where the sender already is on its new connection.
+		signaling.claimed('peerBBBB', true);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(signaling.sent.length).toBe(before);
+		expect(link.closed).toBe(false);
+		expect(page.fakes.links).toHaveLength(1);
+		link.options.send('late-candidate');
+		expect(signaling.sent.at(-1)).toMatchObject({ to: 'peerBBBB', data: 'late-candidate' });
+	});
+
+	it('keeps the open channel when both sockets dropped and the host came back first', async () => {
+		const page = await receivePage();
+		await connectedSender(page, 'peerAAAA');
+		const signaling = page.fakes.signaling();
+		const link = page.fakes.link();
+		signaling.emit({ type: 'down' });
+		const before = signaling.sent.length;
+
+		signaling.claimed(null);
+		signaling.frame({ type: 'peer-joined', peer: 'peerBBBB', returning: true });
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(signaling.sent.length).toBe(before);
+		expect(link.closed).toBe(false);
+		expect(page.fakes.links).toHaveLength(1);
+	});
+
+	it('starts over when the sender it finds on coming back isn’t the one it had', async () => {
+		const page = await receivePage();
+		await connectedSender(page, 'peerAAAA');
+		const signaling = page.fakes.signaling();
+		const link = page.fakes.link();
+		signaling.emit({ type: 'down' });
+		signaling.claimed('peerBBBB', false);
+		expect(hellos(page, 'peerBBBB')).toHaveLength(1);
+		expect(link.closed).toBe(true);
+	});
+
 	it('starts over with a sender that isn’t returning', async () => {
 		const page = await receivePage();
 		await connectedSender(page, 'peerAAAA');

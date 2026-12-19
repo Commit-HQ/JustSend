@@ -41,6 +41,15 @@ const peerStates = (page: Page) =>
 		)
 	);
 
+/** How many of the page's WebSockets are open (see exposeSockets). */
+const openSockets = (page: Page) =>
+	page.evaluate(
+		() =>
+			(window as unknown as { __sockets: WebSocket[] }).__sockets.filter(
+				(socket) => socket.readyState === WebSocket.OPEN
+			).length
+	);
+
 /** Statuses a page shows from now on, sampled until stopped: a change that comes and goes is caught too. */
 function watchStatuses(pages: Page[]): { stop(): Promise<string[]> } {
 	const seen = new Set<string>();
@@ -148,6 +157,67 @@ test('a sender’s signaling blip, and then a Room gone busy for both pages, lea
 	await hostContext.close();
 	await senderContext.close();
 });
+
+// Both pages on one network that loses its internet for a moment, or a deploy, which closes every socket
+// to the Room: both signaling sockets drop at once while files flow directly. Whichever page gets back
+// into the Room first, the host must recognise the sender and keep the channel it has.
+for (const first of ['host', 'sender'] as const) {
+	test(`both signaling sockets dropping at once leave the direct connection alone, the ${first} back first`, async ({
+		browser
+	}) => {
+		test.setTimeout(120_000);
+		const hostContext = await folderHost(browser);
+		const senderContext = await browser.newContext();
+		for (const context of [hostContext, senderContext]) {
+			await exposePeers(context);
+			await exposeSockets(context);
+		}
+		await slowWritesWhenAsked(hostContext, true);
+		const host = await hostContext.newPage();
+		const sender = await senderContext.newPage();
+		const hostComplaints = complaints(host);
+		const senderComplaints = complaints(sender);
+
+		const link = await createLink(host);
+		const files = [testFile('both.bin', 24 * 1024 * 1024)];
+		await sendFiles(sender, link, files);
+		await expect(hostStatus(host)).toHaveText('Receiving files', { timeout: 30_000 });
+		await waitForProgress(host, 0.02);
+		const watch = watchStatuses([host, sender]);
+
+		// The page that comes back second can't reach the Room until the other is back in it.
+		const [early, late] = first === 'host' ? [host, sender] : [sender, host];
+		const lateContext = late === host ? hostContext : senderContext;
+		let holding = true;
+		await lateContext.routeWebSocket(
+			(url) => holding && url.pathname.startsWith('/api/rooms/'),
+			(ws) => ws.close({ code: 1006 })
+		);
+		await closeNewestSocket(late);
+		await closeNewestSocket(early);
+		await expect.poll(() => openSockets(early), { timeout: 15_000 }).toBe(1);
+		// Time for the Room to have answered the early page's claim or join.
+		await early.waitForTimeout(500);
+		holding = false;
+		await expect.poll(() => openSockets(late), { timeout: 15_000 }).toBe(1);
+		// Time for the host to hear the late page's arrival, and to have done nothing about it.
+		await host.waitForTimeout(3_000);
+		expect(await peerCount(host)).toBe(1);
+		expect(await peerCount(sender)).toBe(1);
+		expect(await peerStates(host)).toEqual(['connected']);
+
+		await setSlowWrites(host, false);
+		await expect(senderStatus(sender)).toHaveText('Delivered', { timeout: 60_000 });
+		await expect(hostStatus(host)).toHaveText('Files received');
+		expect(await watch.stop()).not.toContain('Reconnecting');
+		expect(await peerCount(host)).toBe(1);
+		expect(await peerCount(sender)).toBe(1);
+		expect(await folderHashes(host)).toEqual(expectedHashes(files));
+		expect([...hostComplaints, ...senderComplaints]).toEqual([]);
+		await hostContext.close();
+		await senderContext.close();
+	});
+}
 
 test('a flood of joins and leaves neither ends the link nor keeps a real sender out', async ({
 	browser
