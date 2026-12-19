@@ -28,7 +28,7 @@
 	// The Free plan only offers SQLite-backed Durable Objects, so both classes are created as such. A class
 	// that's added later needs a new migration with a new tag; never edit this one.
 	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "Stats"] }],
-	// At most 20 rooms claimed per minute from one address (docs/signaling.md#limits). The Workers rate
+	// At most 20 host connections a minute from one address (docs/signaling.md#limits). The Workers rate
 	// limiting binding has no price of its own and keeps its counters in Cloudflare's memory, per location,
 	// so nothing about an address is ever stored. The key is a hash of the address, never the address.
 	"ratelimits": [
