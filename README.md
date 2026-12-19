@@ -69,6 +69,7 @@ Files in browser storage stay there while the page is open, saved or not. **Clea
 
 - **No relay.** Without one, some pairs of networks can't connect directly: by an industry rule of thumb roughly 10–20% of pairs, not measured for JustSend. Both pages say so plainly. The send page reports the outcome to an anonymous daily counter (`/api/stats`), so it will be measured.
 - **One sender at a time.** While one sender's page is connected to a link, anyone else who presses Send is told someone else is sending.
+- **A link shared with two people, and bad timing.** If a sender's page briefly loses its connection to the JustSend server, which its files don't need, and a second person with the same link presses Send just then, the second person gets the link. The first transfer stops, and that page says someone else is sending. Files it had delivered in full stay with you.
 - **A link lasts 24 hours.** It ends sooner when the host closes it, or closes or reloads the page: the link's keys live only in that page.
 - **Up to 1,000 files per batch,** each name up to 1,024 bytes of UTF-8. The protocol sets no practical size limit: the receiver's free space does. In browser storage, a batch must fit the browser's quota for the site; Firefox allows much more once persistent storage is allowed.
 
