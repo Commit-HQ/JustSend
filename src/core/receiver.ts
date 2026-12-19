@@ -14,7 +14,7 @@ import {
 	encodeControl
 } from './frames';
 import type { SessionKeys } from './handshake';
-import { ACK_INTERVAL_BYTES, CHUNK_BYTES, MAX_BATCH_BYTES } from './limits';
+import { ACK_INTERVAL_BYTES, CHUNK_BYTES, MAX_BATCH_BYTES, MAX_BACKLOG_BYTES } from './limits';
 import {
 	Emitter,
 	type FileProgress,
@@ -84,6 +84,10 @@ export class ReceiverSession {
 	#inbox: Promise<void> = Promise.resolve();
 	/** Frames received and not yet processed. */
 	#queued = 0;
+	/** Bytes of frames received and not yet fully processed (written), from every attachment. */
+	#backlog = 0;
+	/** Set once the backlog overflowed: frames still queued are dropped, and the session fails closed. */
+	#flooded = false;
 
 	constructor(sink: Sink) {
 		this.#sink = sink;
@@ -171,29 +175,56 @@ export class ReceiverSession {
 	// --- Inbound frames, strictly one at a time. ---
 
 	#receive(frame: Uint8Array, attachment: Attachment): void {
+		if (this.#flooded || this.#fatal) return;
+		// The host enforces the flow-control window instead of trusting the sender with it (§11). An honest
+		// sender never has more than WINDOW_BYTES of plaintext unacknowledged, and the host acks only what
+		// it wrote, so what waits here is at most one window plus 30 bytes of framing per chunk. That holds
+		// across a reconnection too: frames from a detached transport are already queued when the new
+		// one's resume arrives behind them, and the sender sends no data on the new one until resume-from,
+		// which the host only answers once everything queued before it was dropped. Twice the window leaves
+		// a wide margin; past it the sender is ignoring acks, and holding its frames would only grow this
+		// tab's memory until it crashed.
+		if (this.#backlog + frame.length > MAX_BACKLOG_BYTES) {
+			this.#flooded = true;
+			// Behind the step in progress, so the abort never overlaps a write (the sink contract). The
+			// frames queued meanwhile see #flooded and are dropped unread.
+			this.#inbox = this.#inbox.then(() =>
+				this.#fail(new CoreError('limit-exceeded', 'more data than the flow-control window allows'))
+			);
+			return;
+		}
 		this.#queued++;
+		this.#backlog += frame.length;
 		this.#inbox = this.#inbox.then(async () => {
 			this.#queued--;
-			if (this.#superseded(attachment) || this.#fatal) return;
 			try {
-				const bytes =
-					frame.buffer instanceof ArrayBuffer
-						? (frame as Uint8Array<ArrayBuffer>)
-						: new Uint8Array(frame);
-				if (bytes[0] === FRAME_CONTROL) {
-					const message = decodeControl(await attachment.opener.open(bytes));
-					attachment.controlCount++;
-					if (this.#superseded(attachment)) return;
-					await this.#handleControl(attachment, message);
-				} else if (bytes[0] === FRAME_DATA) {
-					await this.#handleData(attachment, bytes);
-				} else {
-					throw new CoreError('bad-frame', 'unknown frame kind');
-				}
-			} catch (error) {
-				if (!this.#superseded(attachment)) await this.#fail(asCoreError(error, 'bad-frame'));
+				await this.#process(frame, attachment);
+			} finally {
+				this.#backlog -= frame.length;
 			}
 		});
+	}
+
+	async #process(frame: Uint8Array, attachment: Attachment): Promise<void> {
+		if (this.#flooded || this.#superseded(attachment) || this.#fatal) return;
+		try {
+			const bytes =
+				frame.buffer instanceof ArrayBuffer
+					? (frame as Uint8Array<ArrayBuffer>)
+					: new Uint8Array(frame);
+			if (bytes[0] === FRAME_CONTROL) {
+				const message = decodeControl(await attachment.opener.open(bytes));
+				attachment.controlCount++;
+				if (this.#superseded(attachment)) return;
+				await this.#handleControl(attachment, message);
+			} else if (bytes[0] === FRAME_DATA) {
+				await this.#handleData(attachment, bytes);
+			} else {
+				throw new CoreError('bad-frame', 'unknown frame kind');
+			}
+		} catch (error) {
+			if (!this.#superseded(attachment)) await this.#fail(asCoreError(error, 'bad-frame'));
+		}
 	}
 
 	/**

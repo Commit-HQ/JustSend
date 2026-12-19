@@ -180,9 +180,24 @@ Every fatal error is followed by closing the socket with `4004`, except `expired
 | Time to first frame       | 10 seconds                                                                                           |
 | Host grace period         | 5 minutes after the host's socket drops without `close`; then `host-gone` and the room ends          |
 | Room lifetime             | 24 hours from the first `claim`; then `expired`                                                      |
-| Rooms created per address | 20 host upgrades per minute (`429`), counted per Cloudflare location; never stored                   |
+| Rooms created per address | 20 host upgrades per minute (`429`)                                                                  |
+| Senders per address       | 30 sender upgrades per minute (`429`)                                                                |
+| Health checks per address | 60 per minute; past that, `204` without asking the Durable Object                                    |
+| Stats reads per address   | 10 per minute (`429`)                                                                                |
 
-The per-address limit uses Workers' [rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) (`HOST_UPGRADES` in `wrangler.jsonc`), which has no price of its own and keeps its counters in memory at each Cloudflare location. It is keyed by a SHA-256 hash of `CF-Connecting-IP`, so not even the limiter gets the address itself, and nothing about it is stored. The count is approximate by design: it slows down a script filling the day's quota with empty rooms, nothing more. Sender upgrades aren't limited, since they don't create anything.
+**Per-address limits.** The last four rows use Workers' [rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) (`HOST_UPGRADES`, `SENDER_UPGRADES`, `HEALTH_CHECKS` and `STATS_READS` in `wrangler.jsonc`), one counter per kind of request, so running out of one never affects another.
+
+- **What an address is.** All of an IPv4 address, or the first 64 bits of an IPv6 address: ISPs hand out IPv6 at least a /64 at a time, so one machine could otherwise rotate through endless fresh addresses. An IPv4-mapped IPv6 address counts as its IPv4 address.
+- **Nothing is stored.** The key is a SHA-256 hash of the address from `CF-Connecting-IP`, so not even the limiter gets the address itself. The binding keeps its counts in memory at each Cloudflare location. Cloudflare lists no price for it: the request that calls it is the only thing counted, and on a Free plan account with no card nothing can be billed anyway.
+- **Approximate by design.** Each Cloudflare location counts on its own, and counts catch up in the background, so a burst can briefly pass a limit. The limits slow a script down; they can't stop a determined one with many addresses.
+- **They spare the Durable Objects, not the Worker.** Every request to `/api/*` runs the Worker and counts toward its 100,000 daily requests, a refused one included, so no limit inside the Worker protects that quota. What a refused request never reaches is the Durable Object work behind it: a Room, its frames, the Stats object's rows, and their duration. A limit is checked after a request's format, so malformed requests never count.
+
+**Why these numbers.** They are per minute and per address, and an office or a mobile carrier can put many people behind one address, so each leaves room for that:
+
+- **Hosts, 20.** A page claims a room once per link and again after each dropped connection, with a backoff of 1, 2, 4, 8, 16 and then 30 seconds: at most six tries in a minute. Twenty covers a few people making links at once, and caps an empty-room script at 28,800 rooms a day from one address.
+- **Senders, 30.** A page connects once per Send, and reconnects on the same backoff. Senders outnumber hosts behind an office address, so their limit is higher. It also blunts a script that joins its own room again and again to skew the [daily counts](#stats), which accept one report per connection.
+- **Health, 60.** Pages ask `/api/health` only after a socket failed to open, once per failed try, so about one call per connection attempt. Past the limit the Worker answers `204` without the Durable Object call, never `429` or `503`, which the pages read as "busy today" for the rest of the day; an address over its limit is only busy for the rest of the minute. The page then tries its socket again, and a minute later health asks the Durable Object again.
+- **Stats, 10.** No page reads `/api/stats`. It's for whoever runs the site, who needs a few reads a day.
 
 ## Deadlines
 

@@ -10,7 +10,9 @@ The pages are static assets, which Cloudflare serves for free and without limits
 
 JustSend runs in its own Cloudflare account, on the Free plan, with no payment method on file, so nothing can be charged even by mistake, such as a paid product switched on by accident. A separate account also keeps JustSend's daily quota apart from Commit's other apps: a busy day for JustSend can't take down the BubbleBoard installations that live within another account's free limits. [hosting.md](hosting.md) has the steps, and what never to switch on.
 
-The worst that abuse can do is use up the day's free quota, which makes JustSend unavailable until it resets at 00:00 UTC. It can cost availability, never money.
+**Every deploy names that account.** `wrangler.jsonc` carries its `account_id`, so `wrangler deploy` can't land in whichever account the machine happens to be logged in to, such as a work account on Workers Paid; that was the one path to a bill. Until the dedicated account's ID is filled in, the value is a placeholder Wrangler refuses outright, so a deploy fails closed rather than guessing. `npm run deploy` refuses too, shows `wrangler whoami`, and asks before it builds and uploads.
+
+The worst that abuse can do is use up the day's free quota, which makes JustSend unavailable until it resets at 00:00 UTC. It can cost availability, never money. Per-address limits keep one address from spending the Durable Objects' share of it ([signaling.md](signaling.md#limits)); every request still counts toward the Worker's own daily requests, which no code inside the Worker can prevent.
 
 ## No TURN relay in v0.1
 

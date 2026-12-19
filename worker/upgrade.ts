@@ -1,5 +1,6 @@
 import { error, type HttpError } from './http';
-import { PROTOCOL_VERSION, isRole, isRoomId, sha256, type Role } from './protocol';
+import { withinLimit } from './limits';
+import { PROTOCOL_VERSION, isRole, isRoomId, type Role } from './protocol';
 
 // The checks a WebSocket upgrade to /api/rooms/{roomId} passes before it reaches a Room, in the order
 // docs/signaling.md#connecting lists them.
@@ -22,24 +23,9 @@ export async function checkUpgrade(request: Request, roomId: string, env: Env): 
 	// The pages and the API always share an origin, so this one rule covers local dev, previews and any
 	// domain without configuration. Browsers always send Origin on a WebSocket upgrade.
 	if (request.headers.get('Origin') !== url.origin) return refuse('bad-origin', 403);
-	if (role === 'host' && !(await mayCreateRoom(request, env))) return refuse('rate-limited', 429);
+	// Last, so a malformed request never counts. Hosts and senders have separate limits: a host creates a
+	// room, a sender only joins one, and an office behind one address has many more senders than hosts.
+	const limiter = role === 'host' ? 'HOST_UPGRADES' : 'SENDER_UPGRADES';
+	if (!(await withinLimit(request, env, limiter))) return refuse('rate-limited', 429);
 	return { ok: true, roomId, role };
-}
-
-/**
- * The per-address limit on host upgrades, through the rate limiting binding, which counts in Cloudflare's
- * memory and stores nothing. It is given a hash of the address, never the address. Cloudflare always sets
- * CF-Connecting-IP in production (and clients can't override it); a request without one, which only
- * happens in tests, isn't limited.
- */
-async function mayCreateRoom(request: Request, env: Env): Promise<boolean> {
-	const address = request.headers.get('CF-Connecting-IP');
-	if (!address) return true;
-	try {
-		const { success } = await env.HOST_UPGRADES.limit({ key: await sha256(`host:${address}`) });
-		return success;
-	} catch {
-		// The limit protects availability; if the limiter itself fails, letting the host in is the better outcome.
-		return true;
-	}
 }

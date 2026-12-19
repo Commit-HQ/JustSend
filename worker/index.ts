@@ -2,6 +2,7 @@
 // It only routes; the routes are in docs/signaling.md. Same origin only, so there is no CORS.
 
 import { capacity, error, json, noContent } from './http';
+import { withinLimit } from './limits';
 import { iceServers } from './protocol';
 import { checkUpgrade } from './upgrade';
 
@@ -26,7 +27,11 @@ async function room(request: Request, env: Env, roomId: string): Promise<Respons
 	}
 }
 
-async function health(env: Env): Promise<Response> {
+async function health(request: Request, env: Env): Promise<Response> {
+	// Past its limit an address gets 204 without the Durable Object call. Not 429 or 503: the pages read
+	// those as "busy today", and this address is only busy for the rest of the minute. A 204 makes a page
+	// try its socket again later, and once the minute has passed, health asks the Durable Object again.
+	if (!(await withinLimit(request, env, 'HEALTH_CHECKS'))) return noContent();
 	try {
 		await env.STATS.getByName('global').ping();
 		return noContent();
@@ -35,7 +40,9 @@ async function health(env: Env): Promise<Response> {
 	}
 }
 
-async function stats(env: Env): Promise<Response> {
+async function stats(request: Request, env: Env): Promise<Response> {
+	// No page asks for the counters; they're for whoever runs the site, who needs a few reads a day.
+	if (!(await withinLimit(request, env, 'STATS_READS'))) return error('rate-limited', 429);
 	try {
 		const days = await env.STATS.getByName('global').days();
 		// Five minutes in browsers and caches: the numbers are daily anyway, and each fetch is a request.
@@ -53,7 +60,7 @@ export default {
 		if (pathname === '/api/health' || pathname === '/api/stats') {
 			if (request.method !== 'GET' && request.method !== 'HEAD')
 				return error('method-not-allowed', 405);
-			return pathname === '/api/health' ? health(env) : stats(env);
+			return pathname === '/api/health' ? health(request, env) : stats(request, env);
 		}
 		return error('not-found', 404);
 	}

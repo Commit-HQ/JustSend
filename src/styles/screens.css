@@ -478,6 +478,15 @@
 	&[data-mode='pick'] {
 		padding-inline-end: 0.5rem;
 	}
+
+	/* A batch can hold a thousand rows. Past the first screenful, the browser skips laying out and
+	   painting rows that are out of view (a phone's main thread is the one drawing progress), and keeps
+	   their last real height so the scrollbar doesn't jump. The rows stay in the DOM, so find-in-page,
+	   screen readers and keyboard focus still reach them. */
+	&:nth-child(n + 21) {
+		content-visibility: auto;
+		contain-intrinsic-size: auto none auto 3.75rem;
+	}
 }
 
 .file-icon {

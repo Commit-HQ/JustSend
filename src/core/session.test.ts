@@ -365,4 +365,30 @@ describe('refusal, cancel and errors', () => {
 		sender.start({ files: [{ name: 'a', size: 10 }], read: async () => new Uint8Array(5) });
 		expect(await failed).toMatchObject({ code: 'source-error' });
 	});
+
+	it('carries on with a new batch when a read from the cancelled one fails late', async () => {
+		const { sender, sink } = await setup();
+		let fail: (error: Error) => void = () => undefined;
+		let reading = false;
+		const ready = nextEvent(sender, 'ready');
+		sender.start({
+			files: [{ name: 'slow', size: 10 }],
+			read: () => {
+				reading = true;
+				return new Promise((_, reject) => (fail = reject));
+			}
+		});
+		await ready;
+		while (!reading) await settle(1);
+		// The sending loop is stuck in that read when the batch is cancelled and the next one starts.
+		sender.cancel();
+		const data = patternBytes(3, 0, 1000);
+		const done = nextEvent(sender, 'batch-done');
+		sender.start(bytesSource([{ name: 'next', data }]));
+		await settle(20);
+		// Only then does the old read give up: it must not take the new batch down with it, or stall it.
+		fail(new Error('NotReadableError'));
+		expect((await done).type).toBe('batch-done');
+		expect(sink.completed().get('next')).toEqual(data);
+	});
 });
