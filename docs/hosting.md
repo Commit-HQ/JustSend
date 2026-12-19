@@ -37,7 +37,7 @@ Optional. Add the domain to the account as a zone on the Free plan, then name it
 
 Keep the domain's registration outside this account. Buying it through Cloudflare's registrar needs a payment method, and this account must not have one.
 
-The `workers.dev` address stays on as well (`"workers_dev": true` in `wrangler.jsonc`). Version preview addresses are off (`"preview_urls": false`).
+The public instance turns the `workers.dev` address off (`"workers_dev": false` in `wrangler.jsonc`), so every request goes through the domain's zone and its rate limiting rule ([below](#a-rate-limiting-rule-in-front-of-the-worker)). Without a custom domain, set it to `true`: `workers.dev` is then the only address. Version preview addresses are off (`"preview_urls": false`).
 
 The pages are sent with `Strict-Transport-Security: max-age=31536000` (`public/_headers`), so browsers that have visited once only use HTTPS for a year. It leaves out `includeSubDomains` and `preload` on purpose: on a custom domain, the domain's other subdomains aren't this site's to force onto HTTPS. `workers.dev` is on the browsers' HSTS preload list as a whole anyway.
 
@@ -75,7 +75,16 @@ The pages are static assets, so they keep loading. A new link can't be made and 
 
 The worst that abuse can do is use up the day's quota, and that costs nothing. Per-address limits slow it down ([signaling.md](signaling.md#limits)): from one IPv4 address or IPv6 /64, at most 20 new rooms, 30 sender connections, 60 health checks that reach a Durable Object, and 10 stats reads a minute. They slow one address down, and a refused request never reaches a Durable Object, which is what the signaling uses, but they can't stop a determined script with many addresses. They can't protect the Worker's own 100,000 daily requests: every request to `/api/*` runs the Worker and counts, a refused one included, so about 100,000 requests from anywhere still end the day. Nothing inside the Worker can prevent that, and Cloudflare's own DDoS protection only stops floods it recognizes as attacks.
 
-If a custom domain is in use, its zone's Free plan includes one WAF rate limiting rule, counting requests per IP address over 10 seconds, which Cloudflare applies before the Worker runs. A rule for `/api/*` there would protect the Worker's requests on that domain, though not on the `workers.dev` address, which has no WAF.
+### A rate limiting rule in front of the Worker
+
+With a custom domain, the zone's Free plan includes one WAF rate limiting rule, which Cloudflare applies before the Worker runs, so a request it blocks never counts toward the Worker's daily requests. The public instance has one, and `"workers_dev": false` leaves no address that goes around it. In the dashboard, open the domain's zone, then **Security → Security rules → Create rule → Rate limiting rule**:
+
+- **If incoming requests match:** URI Path starts with `/api/rooms/`, or URI Path equals `/api/health`, or URI Path equals `/api/stats`. The Free plan matches on the path only, not the host, so these name JustSend's own addresses rather than all of `/api/`, which other sites on the same zone may use.
+- **With the same characteristics:** IP, the only one the Free plan has.
+- **When rate exceeds:** 30 requests per 10 seconds.
+- **Then take action:** Block, for 10 seconds.
+
+Why 30: the Worker's own per-address limits add up to 120 requests a minute, 20 every 10 seconds ([signaling.md](signaling.md#limits)), so a real page never reaches this rule. It needs that room, because a page that finds `/api/health` answering `429` says "JustSend is busy today". The rule holds one address to 3 requests a second. That still adds up to the whole day's quota in about nine hours, so it raises the bar from one script to several, but it isn't a cap.
 
 ## Tooling notes
 

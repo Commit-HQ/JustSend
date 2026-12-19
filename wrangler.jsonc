@@ -53,8 +53,9 @@
 		// passes --var, and vitest.config.ts sets the binding for the Worker tests.
 		"ICE_SERVERS": "[{\"urls\":\"stun:stun.cloudflare.com:3478\"}]"
 	},
-	// The workers.dev address serves the current version. No preview address for each uploaded version.
-	"workers_dev": true,
+	// Only the custom domain above: the zone's rate limiting rule on /api/ (docs/hosting.md) only covers
+	// requests to the zone, so a workers.dev address would be a way around it. No preview addresses either.
+	"workers_dev": false,
 	"preview_urls": false,
 	// No logs, traces or Issues are collected or kept: the Room handles who connects to whom, and none of
 	// that should end up anywhere. Without observability no source maps are uploaded either.
