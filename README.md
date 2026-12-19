@@ -54,6 +54,8 @@ Any recent browser with WebRTC can send. Where received files go depends on the 
 
 A browser that has `showDirectoryPicker` uses a folder. One that doesn't, but can write to the origin private file system from a Worker, uses browser storage. Firefox may ask to allow persistent storage when you press Create link; allowing it gives large files more room.
 
+**Tested so far:** end-to-end transfers with matching checksums between Chromium and Firefox and between Chromium and WebKit, in both directions, using Playwright's builds of those engines on macOS. Two pages of Chromium cover everything else: folders, browser storage, resuming after a dropped connection, giving up and trying again, and every problem screen. Not yet tested: real Safari on macOS and iOS, Android browsers, two networks that aren't the same machine, and the cross-browser cases on Linux.
+
 Files in browser storage stay there while the page is open, saved or not. **Clear** deletes them at once. Once the page is closed or reloaded, files you didn't save can't be saved anymore, and JustSend deletes them the next time you open any of its pages in that browser.
 
 ## Limits
@@ -90,7 +92,7 @@ npm run validate
 npm run test:e2e
 ```
 
-`npm run validate` runs every check CI runs: types, formatting, the unit tests (in Node, in Chromium, Firefox and WebKit, and in the Workers runtime), the build, and a deploy dry run. The browser unit tests need `npx playwright install chromium firefox webkit` once. `npm run test:e2e` builds the site and runs the end-to-end tests in Chromium against `npm run preview`, on port 4173, or `E2E_PORT` if set.
+`npm run validate` runs every check CI runs: types, formatting, the unit tests (in Node, in Chromium, Firefox and WebKit, and in the Workers runtime), the build, and a deploy dry run. The browser unit tests need `npx playwright install chromium firefox webkit` once. `npm run test:e2e` builds the site and runs the end-to-end tests against `npm run preview`, on port 4173, or `E2E_PORT` if set: the `chromium` project, and the `cross-browser` project's transfers between Chromium and Firefox or WebKit, which need those engines installed too. `npm run test:e2e -- --project=chromium` runs only the first.
 
 ## Deploy
 
