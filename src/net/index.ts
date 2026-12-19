@@ -9,7 +9,9 @@ export {
 export { checkHealth, type Health } from './health';
 export { PeerLink, type LinkEnd, type PeerLinkOptions } from './peer';
 export {
+	BUSY_RETRY_MS,
 	PING_INTERVAL_MS,
+	ROOM_FRAMES_PER_MINUTE,
 	SignalingClient,
 	newToken,
 	realClock,

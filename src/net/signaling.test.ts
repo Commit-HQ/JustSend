@@ -270,6 +270,75 @@ describe('the signaling client', () => {
 		expect(events.at(-1)).toEqual({ type: 'retrying', health: 'offline' });
 	});
 
+	it('keeps trying on a busy day once in the room, about once a minute, without ending', async () => {
+		const { client, sockets, latest, events, clock } = setup({ busyRetryMs: 60_000 }, 'busy');
+		client.start();
+		latest().open();
+		latest().receive(joined);
+		latest().drop(1006);
+		expect(events.at(-1)).toEqual({ type: 'down' });
+		clock.advance(1_000);
+		latest().drop(1006);
+		await flush();
+		expect(events.at(-1)).toEqual({ type: 'retrying', health: 'busy' });
+		expect(client.done).toBe(false);
+		clock.advance(59_999);
+		expect(sockets).toHaveLength(2);
+		clock.advance(1);
+		expect(sockets).toHaveLength(3);
+		latest().open();
+		latest().receive(joined);
+		expect(events.at(-1)).toEqual({ type: 'ready', frame: joined, again: true });
+	});
+
+	it('reconnects with the same token after rate-limited, which ends only the socket', () => {
+		const { client, sockets, latest, events, clock } = setup({ role: 'host' });
+		client.start();
+		latest().open();
+		latest().receive(claimed);
+		latest().receive({ type: 'error', code: 'rate-limited', message: 'too many frames' });
+		expect(events.at(-1)).toEqual({ type: 'down' });
+		expect(client.done).toBe(false);
+		expect(sockets[0]!.closedWith).toBe(1000);
+		// The Room's 4004 after the error belongs to a socket already let go.
+		sockets[0]!.drop(4004);
+		expect(client.done).toBe(false);
+		clock.advance(1_000);
+		expect(sockets).toHaveLength(2);
+		latest().open();
+		expect(JSON.parse(latest().sent[0]!)).toEqual({ type: 'claim', token: TOKEN });
+		latest().receive(claimed);
+		// A second one soon after waits longer, even though the socket in between was ready.
+		latest().receive({ type: 'error', code: 'rate-limited', message: 'too many frames' });
+		clock.advance(1_999);
+		expect(sockets).toHaveLength(2);
+		clock.advance(1);
+		expect(sockets).toHaveLength(3);
+		expect(events.filter((event) => event.type === 'ended')).toEqual([]);
+	});
+
+	it('says how long until more frames fit in the Room’s limit, per socket', () => {
+		const { client, latest, clock } = setup();
+		client.start();
+		latest().open();
+		latest().receive(joined);
+		expect(client.waitToSend(9, 10)).toBe(0); // the join counts
+		expect(client.waitToSend(10, 10)).toBe(60_000);
+		clock.advance(10_000);
+		for (let i = 0; i < 4; i++) client.send({ type: 'signal', data: String(i) });
+		// Five sent: the join at 0 and four at 10 s. Six more fit in ten only once the join is a minute old.
+		expect(client.waitToSend(5, 10)).toBe(0);
+		expect(client.waitToSend(6, 10)).toBe(50_000);
+		expect(client.waitToSend(7, 10)).toBe(60_000);
+		clock.advance(50_000);
+		expect(client.waitToSend(6, 10)).toBe(0);
+		// A new socket starts at zero, as the Room's count does.
+		client.rejoin();
+		latest().open();
+		latest().receive(joined);
+		expect(client.waitToSend(9, 10)).toBe(0);
+	});
+
 	it('rejoins at once with the same token', () => {
 		const { client, sockets, latest } = setup();
 		client.start();
