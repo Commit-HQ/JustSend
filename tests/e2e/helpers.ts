@@ -278,7 +278,10 @@ export async function savedHashes(host: Page, names: string[]): Promise<Record<s
 		// WebKit on macOS reports the name decomposed (NFD), as macOS file names traditionally are: the same
 		// name, so it's compared composed.
 		const savedName = download.suggestedFilename().normalize('NFC');
-		saved[savedName] = sha256(readFileSync((await download.path())!));
+		// WebKit on Linux puts an underscore for every space in a download's name, which the page doesn't
+		// choose: the same file, so it counts under the name it was saved as.
+		const gtkName = process.platform === 'linux' && savedName === name.replaceAll(' ', '_');
+		saved[gtkName ? name : savedName] = sha256(readFileSync((await download.path())!));
 	}
 	return saved;
 }
