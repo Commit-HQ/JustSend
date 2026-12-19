@@ -62,7 +62,7 @@ _Unfinished._ JustSend has no accounts, cookies, analytics or storage. The serve
 Pull requests, ideas and bug reports are all welcome.
 
 - Run `npm run validate` before opening a pull request. CI runs the same checks, plus the browser tests, and never deploys.
-- Text goes into the page with `textContent`, never as HTML: the CSP enforces Trusted Types, and a test fails on HTML sinks.
+- Text goes into the page with `textContent`, never as HTML: the CSP enforces Trusted Types, and a test fails on HTML sinks. Module Workers start through `startWorker` in `src/workers/`, the only code allowed to make a script address.
 - Bundling a new asset or library? Add its license to the third-party notices.
 
 How it's built is in the [architecture notes](docs/architecture.md), and the reasons behind it in the [decisions](docs/decisions.md). Security issues go to the address in [SECURITY.md](SECURITY.md), not to public issues.

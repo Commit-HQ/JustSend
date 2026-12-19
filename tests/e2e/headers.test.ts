@@ -83,6 +83,45 @@ test('the browser enforces Trusted Types', async ({ page }) => {
 	expect(refused).toBe(true);
 });
 
+test('module Workers start only through the one allowed policy', async ({ page }) => {
+	await page.goto('/');
+	const script = await page.locator('script[type="module"]').getAttribute('src');
+	const result = await page.evaluate((src) => {
+		const attempt = (run: () => unknown) => {
+			try {
+				run();
+				return 'allowed';
+			} catch {
+				return 'refused';
+			}
+		};
+		const factory = (globalThis as unknown as { trustedTypes: TrustedTypes }).trustedTypes;
+		type TrustedTypes = {
+			createPolicy(name: string, rules: { createScriptURL(url: string): string }): Policy;
+		};
+		type Policy = { createScriptURL(url: string): string };
+		let policy: Policy | undefined;
+		return {
+			plainString: attempt(() => new Worker(src, { type: 'module' })),
+			otherPolicy: attempt(() => factory.createPolicy('other', { createScriptURL: (url) => url })),
+			justsend: attempt(() => {
+				policy = factory.createPolicy('justsend', { createScriptURL: (url) => url });
+			}),
+			justsendAgain: attempt(() =>
+				factory.createPolicy('justsend', { createScriptURL: (url) => url })
+			),
+			trustedWorker: attempt(() => new Worker(policy!.createScriptURL(src), { type: 'module' }))
+		};
+	}, script!);
+	expect(result).toEqual({
+		plainString: 'refused',
+		otherPolicy: 'refused',
+		justsend: 'allowed',
+		justsendAgain: 'refused',
+		trustedWorker: 'allowed'
+	});
+});
+
 test('/api/* reaches the Worker', async ({ request }) => {
 	const response = await request.get('/api/anything');
 	expect(response.status()).toBe(404);
