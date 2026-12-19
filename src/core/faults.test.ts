@@ -36,9 +36,16 @@ async function runWith(intercept: Intercept) {
 	const receiver = new ReceiverSession(sink);
 	const senderEvents = recordEvents(sender);
 	const receiverEvents = recordEvents(receiver);
-	await connect(sender, receiver, { intercept });
+	const link = await connect(sender, receiver, { intercept });
 	sender.start(bytesSource(files));
-	await settle(12);
+	// Wait until nothing moves any more: no frames, no writes, no events.
+	let last = '';
+	for (let still = 0, round = 0; still < 3 && round < 500; round++) {
+		await settle(1);
+		const now = `${link.stats.delivered['a-to-b'].frames}/${link.stats.delivered['b-to-a'].frames}/${sink.log.length}/${senderEvents.length}/${receiverEvents.length}`;
+		still = now === last ? still + 1 : 0;
+		last = now;
+	}
 	return { sink, sender, receiver, senderEvents, receiverEvents };
 }
 
