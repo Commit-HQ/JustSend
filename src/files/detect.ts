@@ -33,8 +33,10 @@ export async function detectStorage(): Promise<StorageMode> {
 	try {
 		await navigator.storage.getDirectory();
 	} catch {
-		// Firefox's private windows throw SecurityError here, and so do browsers set to block site data.
-		// Whatever the name, a normal window is the one thing the person can try.
+		// Firefox's private windows throw SecurityError here (still in Firefox 162; Mozilla bug 1975760
+		// tracks adding it), as do browsers set to block site data. WebKit's ephemeral sessions, which
+		// Safari's Private Browsing uses, reject with UnknownError. Whatever the name, a normal window is
+		// the one thing the person can try.
 		return 'private-window';
 	}
 	return probeWorker();
