@@ -1,5 +1,22 @@
 # Changelog
 
-What's new in each version of JustSend, newest first.
+What's new in each version of JustSend, newest first. The version and commit a page was built from are in the footer of every page.
 
 ## Unreleased
+
+The first JustSend: ask anyone for files, and they arrive straight on your computer, peer to peer and end-to-end encrypted with post-quantum keys.
+
+- **Receiver first.** Press Create link on the start page and send the link. The person with the files opens it, picks files, and presses Send. Nothing connects until then, so link previews in chat apps don't take the link.
+- **Straight from browser to browser.** The files travel over a direct WebRTC data channel. The server only introduces the two browsers, and never sees the files, their names or their sizes.
+- **Post-quantum, end to end.** The browsers agree on keys with HPKE and X-Wing (ML-KEM-768 + X25519), mixed with the secret in the link. Everything that sets up the connection is sealed with those keys, and each file is encrypted with AES-256-GCM as an authenticated STREAM of chunks under its own key. A tampered, reordered or truncated transfer fails closed before anything is written. The link's fingerprint of the host's key stops the server from putting itself in the middle.
+- **Into a folder, or into the browser.** Chrome, Edge and other browsers with the folder picker write each link's files straight into a new folder inside one you pick. Firefox, Safari and other browsers keep them in the browser's private storage until the page is closed, with Save, Save all and Clear. The choice is made by feature detection. Files a closed tab left in browser storage are deleted the next time the start page opens. Private windows that can't keep files say so.
+- **Delivered means delivered.** The receiving browser acknowledges only what it has written, and the send page says Delivered only on an encrypted receipt sent after each file is closed. At most 16 MiB is ever in flight, whatever the file size.
+- **Survives dropped connections.** If the connection drops while files are moving, both pages say they're reconnecting, run a fresh handshake, and continue from the exact chunk that was written, for up to three minutes. A signaling socket that drops reconnects with the same token.
+- **Honest when it can't connect.** There is no relay in this version. When the two networks can't reach each other directly, both pages say so and suggest another network, such as a phone hotspot. The send page reports whether its direct connection worked to anonymous daily counters at `/api/stats`.
+- **Batches.** Up to 1,000 files at a time, and more batches over the same link while it's open. One sender at a time; anyone else who tries is told someone else is sending. A link lasts 24 hours, and the host can close it at any time.
+- **Every problem in plain words**, with what to do next: an incomplete or ended link, an expired one, no space left, a lost folder permission, being offline, and "JustSend is busy today" with the local time the free capacity resets.
+- **Hard to lose by accident.** The pages ask before you leave while a link is open, during a transfer, or with unsaved files. They hold a Web Lock so Chrome doesn't freeze the tab in the background, and keep a phone's screen on while files move.
+- **Pages:** the start page, the send page, How it works, Privacy, and a kind 404. A dark, hairline look with one accent colour, a beam that shows the connection's state, keyboard access throughout, and the Geist fonts served from the site itself.
+- **A signaling server that can't cost money.** A Cloudflare Worker with one SQLite-backed Durable Object per link, on hibernating WebSockets, and a single Stats object, all on the Workers Free plan. Rooms keep only token hashes and times, deleted when the link ends. No logs or traces, a per-address limit on new rooms, and a health check that tells "busy today" from "offline".
+- **Strict by default.** A Content Security Policy that allows only the site's own files, Trusted Types with one policy for the site's own Worker scripts, and no HTML from strings anywhere.
+- **Documented and tested.** The wire protocol, with its own known-answer vectors and a threat model; the signaling contract; the architecture; the decisions; and how to host a copy on a free account that can never be charged. Unit tests run in Node, in Chromium, Firefox and WebKit, and in the Workers runtime; end-to-end tests run real transfers between two browsers against the production build.
