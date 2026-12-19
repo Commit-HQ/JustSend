@@ -131,6 +131,22 @@ export class PeerLink {
 		this.#end('closed');
 	}
 
+	/**
+	 * Ends the link without reporting it, but only after everything already queued on the channel has
+	 * gone out, such as a cancel behind a full send buffer: closing the connection outright drops what is
+	 * still buffered, and a slow uplink can take seconds to drain a mebibyte. Closing the channel first
+	 * lets the browser finish sending, and the other side gets every message before the channel's close.
+	 * The connection is closed anyway after `maxMs`, in case the channel can't drain at all.
+	 */
+	closeWhenSent(maxMs: number): void {
+		if (this.#ended) return;
+		this.#retired = true;
+		if (this.#channel.readyState !== 'open') return this.#end('closed');
+		this.#channel.close();
+		const force = setTimeout(() => this.#end('closed'), maxMs);
+		this.#channel.addEventListener('close', () => clearTimeout(force));
+	}
+
 	async #offer(): Promise<void> {
 		try {
 			const offer = await this.#pc.createOffer();

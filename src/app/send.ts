@@ -61,8 +61,11 @@ interface PickedFile extends Picked {
 	readonly file: File;
 }
 
-/** Lets the cancel reach the host over the channel before the connection is closed. */
+/** Lets the cancel be sealed and queued on the channel before the channel is closed behind it. */
 const CLOSE_DELAY_MS = 500;
+
+/** The longest a stopped send's channel may take to drain before the connection is closed anyway. */
+const DRAIN_LIMIT_MS = 15_000;
 
 /** Wires the send page to the real thing. Fills in `actions`, which the page already calls. */
 export function startSend(ui: Mounted<SendView>, actions: SendActions): void {
@@ -467,7 +470,9 @@ class SendController {
 		this.#session?.cancel();
 		const link = this.#peerLink;
 		this.#peerLink = null;
-		if (link) setTimeout(() => link.close(), CLOSE_DELAY_MS);
+		// The cancel waits behind whatever the channel still buffers, up to a mebibyte of chunks; closing
+		// the connection outright would drop it, and the host would wait for a reconnection instead.
+		if (link) setTimeout(() => link.closeWhenSent(DRAIN_LIMIT_MS), CLOSE_DELAY_MS);
 		this.#showProblem({ kind: 'stopped', by: 'you' });
 	}
 
