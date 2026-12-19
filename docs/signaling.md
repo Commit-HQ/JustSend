@@ -99,7 +99,7 @@ The host receives:
 - "The sender before it" is the last sender that joined while the host was in the room. The Room keeps its token hash in the host socket's attachment, and carries it to the next host socket on a reclaim. When the host's socket drops, the hash also goes into the room's row, in the same write that marks the host away, so a host that comes back after a real drop still knows it; the write that marks the host back removes it from the row. A sender that joins while the host is away doesn't change it, since there is no one to tell and nothing is written for a join.
 - A peer id is 8 base64url characters. `to` and `peer` must have that shape or the frame is a `bad-message`.
 - A `signal` or `kick` for anyone but the current sender is dropped silently (that sender may have just left or been replaced).
-- After a `kick`, the host gets `peer-left` for that sender like after any other departure. A kick only closes the socket: a sender that has the link can join again, and a browser must not reconnect by itself after `4002`.
+- After a `kick`, the host gets `peer-left` for that sender like after any other departure, including a sender socket the Room closed itself (`rate-limited`, `bad-message`, a binary or oversized frame). A kick only closes the socket: a sender that has the link can join again, and a browser must not reconnect by itself after `4002`.
 
 ## Sender
 
@@ -129,7 +129,7 @@ After joining, the sender sends and receives:
 ```jsonc
 { "type": "signal", "data": "<string>" }                   // always to the host
 { "type": "signal", "from": "host", "data": "<string>" }   // from the host
-{ "type": "host-left" }                                    // host's socket dropped; it has a grace period to return
+{ "type": "host-left" }                                    // host's socket dropped or was closed; it has a grace period to return
 { "type": "host-back" }                                    // host reclaimed the room: start the WebRTC negotiation over
 ```
 
@@ -186,7 +186,7 @@ Every fatal error is followed by closing the socket with `4004`, except `expired
 | Frame size                | 65,536 bytes; `data` at most 60,000 characters                                                       |
 | Frames per socket         | 120 per minute, a fixed window from the first frame of each minute (`rate-limited`); no lifetime cap |
 | Time to first frame       | 10 seconds                                                                                           |
-| Host grace period         | 5 minutes after the host's socket drops without `close`; then `host-gone` and the room ends          |
+| Host grace period         | 5 minutes after the host's socket drops or the Room closes it, without `close`; then `host-gone`     |
 | Room lifetime             | 24 hours from the first `claim`; then `expired`                                                      |
 | Rooms created per address | 20 host upgrades per minute (`429`)                                                                  |
 | Senders per address       | 30 sender upgrades per minute (`429`)                                                                |
@@ -211,11 +211,11 @@ Every fatal error is followed by closing the socket with `4004`, except `expired
 
 The Room has one alarm, and it is only moved when the deadline it guards actually changes, because every `setAlarm()` is a row written and every alarm that rings is a request. Deadlines that nobody needs to hear about at that moment are instead enforced at the next event (a frame, a connection, a socket closing, or the alarm), which costs nothing:
 
-| Deadline                         | Enforced by                                                                                                                                                                                                                                                                                                                                                                 |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Room lifetime (24 hours)         | The alarm, always: idle sockets must be closed and the row deleted. Set once, at the first `claim`.                                                                                                                                                                                                                                                                         |
-| Host grace period (5 minutes)    | The alarm, set when the host's socket drops and moved back to the hard end when it returns: a sender in the room must be told `host-gone`, and with nobody there the row must still be deleted when the link ends. Also at the next event, if that comes first: a sender who joins after the grace period gets `no-host`, and a host who claims after it starts a new room. |
-| Time to first frame (10 seconds) | At the next event, including the late socket's own first frame (`bad-message`). Such a socket holds no seat, so waiting costs nothing.                                                                                                                                                                                                                                      |
+| Deadline                         | Enforced by                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Room lifetime (24 hours)         | The alarm, always: idle sockets must be closed and the row deleted. Set once, at the first `claim`.                                                                                                                                                                                                                                                                                                                        |
+| Host grace period (5 minutes)    | The alarm, set when the host's socket drops (or the Room closes it, as for `rate-limited`) and moved back to the hard end when it returns: a sender in the room must be told `host-gone`, and with nobody there the row must still be deleted when the link ends. Also at the next event, if that comes first: a sender who joins after the grace period gets `no-host`, and a host who claims after it starts a new room. |
+| Time to first frame (10 seconds) | At the next event, including the late socket's own first frame (`bad-message`). Such a socket holds no seat, so waiting costs nothing.                                                                                                                                                                                                                                                                                     |
 
 ## What the Room keeps
 

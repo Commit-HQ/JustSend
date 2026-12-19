@@ -111,6 +111,22 @@ export class Room extends DurableObject<Env> {
 		const att = attachment(ws);
 		if (!att || att.state === 'closed') return;
 		const socket: Socket = { ws, att };
+		const seated = att.state === 'active';
+		await this.onMessage(socket, message);
+		// A seat the Room took away itself, for too many frames or a bad one, is left just as by a socket
+		// that dropped: its close event, if it ever comes, finds the socket closed and does nothing. Without
+		// this, a host closed so would leave no grace period, and the room would linger to its hard end.
+		if (seated && socket.att.state === 'closed') {
+			try {
+				await this.left(ws, socket.att);
+			} catch {
+				// Storage refusing on a used-up day: the alarm stays where it was, at the latest the hard end.
+			}
+		}
+	}
+
+	private async onMessage(socket: Socket, message: string | ArrayBuffer): Promise<void> {
+		const { att } = socket;
 		if (typeof message !== 'string') return this.close(socket, CLOSE.binary, 'binary frame');
 		if (frameBytes(message) > LIMITS.frameBytes)
 			return this.close(socket, CLOSE.tooLarge, 'frame too large');
@@ -313,6 +329,11 @@ export class Room extends DurableObject<Env> {
 		const att = attachment(ws);
 		if (!att || att.state !== 'active') return;
 		save({ ws, att: { ...att, state: 'closed' } });
+		await this.left(ws, att);
+	}
+
+	/** A socket that held a seat is gone, dropped or closed by the Room: the other side is told. */
+	private async left(ws: WebSocket, att: Attachment): Promise<void> {
 		if (att.role === 'sender') {
 			const host = this.host(ws);
 			if (host) send(host.ws, { type: 'peer-left', peer: att.peer });
