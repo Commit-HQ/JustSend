@@ -116,3 +116,15 @@ The worst that abuse can do is use up the day's free quota, which makes JustSend
 **Decision.** One dark palette, declared with `color-scheme: dark` in the CSS and in every page's `<meta name="color-scheme">`. There is no light variant.
 
 **Consequences.** There is one set of colours to check, and every text colour meets WCAG AA on every surface. The browser's own controls and scrollbars match. People who prefer a light theme get the dark one. A light theme later would need a second set of tokens, checked the same way.
+
+## Keeping the screen on while a link waits: a switch, off by default
+
+**Context.** Someone makes a link, sends it, and leaves the computer while they wait for the files. If the computer goes to sleep, a sender who opens the link meanwhile is told the recipient's page isn't answering, and once the host has been gone 5 minutes the room ends. The pages already keep the screen on while files move. A web page can only keep the _screen_ on: the Wake Lock API's `screen` type is the only one, and there is no way to keep the system awake with the screen off. People who'd want it rarely know that macOS and Windows have a setting for it, or a terminal command.
+
+**Decision.** The receive page has a switch, **Keep the screen on**, under the link. Turned on, it holds a screen Wake Lock for as long as a link is open, waiting or not, and stays on for the page's next links. It is off on every page load. Under it the page says what it does, that the screen won't lock, and that it works only while the page is in front. When the browser refuses (battery saver, a permission), it says so in place of that. Browsers without a Wake Lock don't show it ([architecture.md](architecture.md#where-state-lives)).
+
+**Consequences.**
+
+- A computer left with the switch on stays awake while the page is in front, and the link keeps working.
+- Its screen doesn't lock either, which is why the switch is off by default and says so.
+- Browsers let go of the Wake Lock when the page is hidden: another tab in front, the window minimised, or the lid closed. It is taken again when the page is back in front.

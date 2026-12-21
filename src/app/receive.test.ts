@@ -9,7 +9,15 @@ import {
 	ReceiveController,
 	type ReceiveDeps
 } from './receive';
-import { fakePageDeps, fakeTimers, FakeUi, idle, until, type Fakes } from './testing/fakes';
+import {
+	FakeGuard,
+	fakePageDeps,
+	fakeTimers,
+	FakeUi,
+	idle,
+	until,
+	type Fakes
+} from './testing/fakes';
 import { ROOM_HOST_GRACE_MS } from './timing';
 
 // The receive page's lifecycle with a fake Room and fake connections, and real sender handshakes on the
@@ -33,8 +41,8 @@ interface Page {
 }
 
 /** Creates a link and waits until the Room has said `claimed`. */
-async function receivePage(): Promise<Page> {
-	const fakes = fakePageDeps();
+async function receivePage(guard = new FakeGuard()): Promise<Page> {
+	const fakes = fakePageDeps('', undefined, guard);
 	const deps: ReceiveDeps = {
 		...fakes.deps,
 		storage: {
@@ -350,5 +358,55 @@ describe('the receive page and a sender that leaves', () => {
 		await answer(page, 'peerBBBB');
 		page.fakes.link().opened(createTransportPair().b);
 		expect(session(page)).toMatchObject({ notice: null });
+	});
+});
+
+describe('the receive page’s keep-the-screen-on switch', () => {
+	it('is off at first: the screen is kept on only while files move', async () => {
+		const page = await receivePage();
+		expect(session(page).keepAwake).toEqual({ on: false, refused: false });
+		expect(page.fakes.guard.busy).toBe(false);
+	});
+
+	it('keeps the screen on while the link waits, for every link of the page, until the link ends', async () => {
+		const page = await receivePage();
+		page.actions.setKeepAwake(true);
+		expect(session(page).keepAwake).toEqual({ on: true, refused: false });
+		expect(page.fakes.guard.busy).toBe(true);
+
+		page.actions.setKeepAwake(false);
+		expect(page.fakes.guard.busy).toBe(false);
+		page.actions.setKeepAwake(true);
+
+		// A new link: the switch stays as the person set it.
+		page.actions.newLink();
+		await until(() => page.fakes.signalings.length === 2, 'the new claim');
+		page.fakes.signaling().claimed();
+		expect(session(page).keepAwake).toEqual({ on: true, refused: false });
+		expect(page.fakes.guard.busy).toBe(true);
+
+		page.actions.closeLink();
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(page.ui.last.screen).toBe('ended');
+		expect(page.fakes.guard.busy).toBe(false);
+	});
+
+	it('says so when the browser refuses, only while the switch is on', async () => {
+		const page = await receivePage();
+		page.actions.setKeepAwake(true);
+		page.fakes.guard.wakeLock('refused');
+		expect(session(page).keepAwake).toEqual({ on: true, refused: true });
+
+		page.fakes.guard.wakeLock('held');
+		expect(session(page).keepAwake).toEqual({ on: true, refused: false });
+
+		page.fakes.guard.wakeLock('refused');
+		page.actions.setKeepAwake(false);
+		expect(session(page).keepAwake).toEqual({ on: false, refused: false });
+	});
+
+	it('isn’t offered where the browser can’t keep the screen on', async () => {
+		const page = await receivePage(new FakeGuard(false));
+		expect(session(page).keepAwake).toBeNull();
 	});
 });

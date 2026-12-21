@@ -88,6 +88,12 @@ export type ReceiveView =
 			stats: TransferStats | null;
 			/** Shown inline while the link stays open, for example cant-connect. */
 			notice: Problem | null;
+			/**
+			 * The switch that keeps the screen on while the link waits, so the device doesn't sleep before
+			 * files come. Null where the browser can't keep the screen on. `refused`: it's on, but the browser
+			 * said no.
+			 */
+			keepAwake: { on: boolean; refused: boolean } | null;
 	  }
 	| {
 			screen: 'ended';
@@ -145,6 +151,8 @@ export interface ReceiveActions {
 	 * synchronously inside the click, since the browser only asks during one.
 	 */
 	regrant(): void;
+	/** The keep-the-screen-on switch was turned on or off. It stays as set for the page's life. */
+	setKeepAwake(on: boolean): void;
 }
 
 export interface SendActions {

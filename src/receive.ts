@@ -16,7 +16,8 @@ const actions: ReceiveActions = {
 	clearStored: idle,
 	newLink: idle,
 	retry: idle,
-	regrant: idle
+	regrant: idle,
+	setKeepAwake: idle
 };
 
 const ui = mountReceive(actions);

@@ -39,6 +39,7 @@ function state(overrides: Partial<HostSessionState> = {}): HostSessionState {
 		batch: null,
 		saved: new Set(),
 		bytesPerSecond: null,
+		keepAwake: null,
 		...overrides
 	};
 }

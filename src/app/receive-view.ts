@@ -34,6 +34,8 @@ export interface HostSessionState {
 	/** Ids of the rows the person saved (browser storage). */
 	saved: ReadonlySet<string>;
 	bytesPerSecond: number | null;
+	/** The keep-the-screen-on switch, or null where the browser can't keep the screen on. */
+	keepAwake: { on: boolean; refused: boolean } | null;
 }
 
 const RUNNING: readonly ReceiverPhase[] = ['collecting', 'checking', 'receiving'];
@@ -133,6 +135,7 @@ export function hostSessionView(
 		phase,
 		files: hostRows(state, batchRows),
 		stats,
-		notice: state.notice
+		notice: state.notice,
+		keepAwake: state.keepAwake
 	};
 }

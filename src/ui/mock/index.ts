@@ -101,6 +101,7 @@ function session(
 		files,
 		stats: phase === 'receiving' || phase === 'reconnecting' ? moving.stats : null,
 		notice: null,
+		keepAwake: { on: false, refused: false },
 		...extra
 	};
 }
@@ -135,6 +136,24 @@ const RECEIVE: MockState<ReceiveView>[] = [
 		group: 'Session',
 		label: 'Waiting (browser storage)',
 		view: (t) => session('waiting', 'browser', t)
+	},
+	{
+		id: 'waiting-awake',
+		group: 'Session',
+		label: 'Waiting, screen kept on',
+		view: (t) => session('waiting', 'folder', t, { keepAwake: { on: true, refused: false } })
+	},
+	{
+		id: 'waiting-awake-refused',
+		group: 'Session',
+		label: 'Waiting, screen on refused',
+		view: (t) => session('waiting', 'folder', t, { keepAwake: { on: true, refused: true } })
+	},
+	{
+		id: 'waiting-no-wake-lock',
+		group: 'Session',
+		label: 'Waiting, no Wake Lock',
+		view: (t) => session('waiting', 'folder', t, { keepAwake: null })
 	},
 	{
 		id: 'notice',
@@ -530,7 +549,8 @@ export function mockReceive(ui: Mounted<ReceiveView>, actions: ReceiveActions): 
 			showStored();
 		},
 		clearStored: () => mock.show({ ...session('waiting', 'browser', 0), files: [] }),
-		regrant: () => mock.open('waiting')
+		regrant: () => mock.open('waiting'),
+		setKeepAwake: (on: boolean) => mock.open(on ? 'waiting-awake' : 'waiting')
 	} satisfies ReceiveActions);
 }
 

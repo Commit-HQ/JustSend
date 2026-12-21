@@ -185,10 +185,20 @@ export class ReceiveController {
 	#speed = new SpeedMeter();
 	#ticker: ReturnType<typeof setInterval> | null = null;
 
+	// The keep-the-screen-on switch, as the person set it for this page, and whether the browser refused.
+	#keepAwake = false;
+	#wakeRefused = false;
+
 	constructor(ui: Mounted<ReceiveView>, deps: ReceiveDeps) {
 		this.#ui = ui;
 		this.#deps = deps;
 		this.#storage = deps.storage.canPickFolder() ? 'folder' : 'browser';
+		deps.guard.onWakeLock((state) => {
+			const refused = state === 'refused';
+			if (refused === this.#wakeRefused) return;
+			this.#wakeRefused = refused;
+			if (this.#screen === 'session') this.#render();
+		});
 	}
 
 	readonly actions: ReceiveActions = {
@@ -199,7 +209,8 @@ export class ReceiveController {
 		clearStored: () => this.#clearStored(),
 		newLink: () => this.#newLink(),
 		retry: () => this.#newLink(),
-		regrant: () => this.#regrant()
+		regrant: () => this.#regrant(),
+		setKeepAwake: (on) => this.#setKeepAwake(on)
 	};
 
 	async init(): Promise<void> {
@@ -348,6 +359,12 @@ export class ReceiveController {
 			},
 			() => undefined
 		);
+	}
+
+	#setKeepAwake(on: boolean): void {
+		if (on === this.#keepAwake) return;
+		this.#keepAwake = on;
+		this.#render();
 	}
 
 	// --- The link ---
@@ -807,7 +824,10 @@ export class ReceiveController {
 			earlier: this.#earlier,
 			batch: this.#batch(),
 			saved: this.#saved,
-			bytesPerSecond: this.#speed.bytesPerSecond()
+			bytesPerSecond: this.#speed.bytesPerSecond(),
+			keepAwake: this.#deps.guard.canKeepScreenOn
+				? { on: this.#keepAwake, refused: this.#keepAwake && this.#wakeRefused }
+				: null
 		};
 	}
 
@@ -820,8 +840,10 @@ export class ReceiveController {
 			(this.#earlier.some(isUnsaved) || this.#lastRows.some(isUnsaved));
 		this.#deps.guard.setOpen(this.#screen === 'session' || unsaved);
 		const phase = hostPhase(state);
+		// The screen stays on while files move, and for as long as the link is open when the person asked.
 		this.#deps.guard.setBusy(
-			this.#screen === 'session' && (phase === 'receiving' || phase === 'reconnecting')
+			this.#screen === 'session' &&
+				(this.#keepAwake || phase === 'receiving' || phase === 'reconnecting')
 		);
 		switch (this.#screen) {
 			case 'start':

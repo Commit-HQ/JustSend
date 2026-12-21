@@ -2,6 +2,10 @@
 
 What's new in each version of JustSend, newest first. The version and commit a page was built from are in the footer of every page.
 
+## Unreleased
+
+- **Keep the screen on while you wait.** A switch under your link keeps the screen on for as long as the link is open, so your computer doesn't go to sleep before the files arrive. It's off by default, since the screen doesn't lock while it's on, and it works while the page is in front.
+
 ## 0.1.0 (2026-12-19)
 
 The first JustSend: ask anyone for files, and they arrive straight on your computer, peer to peer and end-to-end encrypted with post-quantum keys.

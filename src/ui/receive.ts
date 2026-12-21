@@ -24,6 +24,13 @@ const BEAM: Record<ReceivePhase, BeamState> = {
 /** How many characters of the link stay visible at its end when the middle is cut. */
 const LINK_TAIL = 8;
 
+// Under the keep-the-screen-on switch. It says what it costs: the screen doesn't lock, and it only works
+// while the page is in front, since browsers let go of the Wake Lock when it's hidden.
+const AWAKE_HINT =
+	'So this device doesn’t go to sleep before the files arrive. While this page is in front, the screen stays on and doesn’t lock.';
+const AWAKE_REFUSED =
+	'Your browser didn’t allow it, perhaps to save battery. This device may go to sleep while you wait.';
+
 export function mountReceive(actions: ReceiveActions): Mounted<ReceiveView> {
 	const root = document.querySelector<HTMLElement>('[data-app="receive"]');
 	if (!root) throw new Error('The receive page has no [data-app="receive"]');
@@ -83,6 +90,10 @@ export function mountReceive(actions: ReceiveActions): Mounted<ReceiveView> {
 	};
 	const sessionFiles = new FilesPanel(fileHandlers);
 	ref(root, 'sessionFiles').append(sessionFiles.element);
+	const awake = ref(root, 'awake');
+	const awakeSwitch = ref<HTMLInputElement>(root, 'awakeSwitch');
+	const awakeHint = ref(root, 'awakeHint');
+	awakeSwitch.addEventListener('change', () => actions.setKeepAwake(awakeSwitch.checked));
 
 	// Ended.
 	const showEnded = problemPanel(root, 'ended', 'receive', { peer: 'Sender', direction: 'in' });
@@ -94,6 +105,7 @@ export function mountReceive(actions: ReceiveActions): Mounted<ReceiveView> {
 	// Only changes are spoken, the status and notices each on their own.
 	const say = speaker();
 	const sayNotice = speaker();
+	const sayAwake = speaker();
 	let initial = true;
 
 	function renderStart(view: Extract<ReceiveView, { screen: 'start' }>) {
@@ -156,6 +168,12 @@ export function mountReceive(actions: ReceiveActions): Mounted<ReceiveView> {
 		});
 		setHidden(sessionFiles.element, view.files.length === 0);
 
+		setHidden(awake, view.keepAwake === null);
+		const keepAwake = view.keepAwake ?? { on: false, refused: false };
+		if (awakeSwitch.checked !== keepAwake.on) awakeSwitch.checked = keepAwake.on;
+		setData(awake, 'refused', String(keepAwake.refused));
+		setText(awakeHint, keepAwake.refused ? AWAKE_REFUSED : AWAKE_HINT);
+
 		const progress = view.stats ? percent(view.stats.confirmedBytes, view.stats.totalBytes) : 0;
 		setTitle(
 			view.phase === 'receiving'
@@ -171,6 +189,7 @@ export function mountReceive(actions: ReceiveActions): Mounted<ReceiveView> {
 			view.notice?.kind ?? '',
 			view.notice ? problemMessage(view.notice, 'receive', 'notice').title : ''
 		);
+		sayAwake(String(keepAwake.refused), keepAwake.refused ? AWAKE_REFUSED : '');
 	}
 
 	function endedButtons(reason: Problem): HTMLButtonElement[] {

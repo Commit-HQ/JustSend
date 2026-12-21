@@ -11,6 +11,7 @@ import type {
 	SignalingEvent
 } from '../../net';
 import type { Link, PageDeps, RoomSeat, Signaling } from '../deps';
+import type { PageGuard, WakeLockState } from '../guard';
 
 /** A frame as the controller sent it to the Room. */
 export type SentFrame = Record<string, unknown> & { type: string };
@@ -201,8 +202,32 @@ export class FakeLink implements Link {
 	}
 }
 
+/** A page guard that records what it was asked, and whose Wake Lock the test answers by hand. */
+export class FakeGuard implements PageGuard {
+	open = false;
+	busy = false;
+	readonly #listeners: ((state: WakeLockState) => void)[] = [];
+
+	constructor(readonly canKeepScreenOn = true) {}
+
+	setOpen(open: boolean): void {
+		this.open = open;
+	}
+	setBusy(busy: boolean): void {
+		this.busy = busy;
+	}
+	onWakeLock(listener: (state: WakeLockState) => void): void {
+		this.#listeners.push(listener);
+	}
+	/** The browser took, let go of, or refused the Wake Lock. */
+	wakeLock(state: WakeLockState): void {
+		for (const listener of this.#listeners) listener(state);
+	}
+}
+
 export interface Fakes {
 	deps: PageDeps;
+	guard: FakeGuard;
 	signalings: FakeSignaling[];
 	links: FakeLink[];
 	/** The newest of each. */
@@ -210,12 +235,17 @@ export interface Fakes {
 	link(): FakeLink;
 }
 
-export function fakePageDeps(hash = '', origin = 'https://justsend.test'): Fakes {
+export function fakePageDeps(
+	hash = '',
+	origin = 'https://justsend.test',
+	guard = new FakeGuard()
+): Fakes {
 	const signalings: FakeSignaling[] = [];
 	const links: FakeLink[] = [];
 	return {
+		guard,
 		deps: {
-			guard: { setOpen: () => undefined, setBusy: () => undefined },
+			guard,
 			location: { hash, origin },
 			signaling: (seat, listener) => {
 				const signaling = new FakeSignaling(seat, listener);
